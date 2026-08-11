@@ -223,6 +223,14 @@ The C++ test executable covers:
 - cycle metrics
 - deterministic seed behavior
 
+Current validation status:
+
+- Clean CMake/Ninja build completed with GNU C++ 16.1.0.
+- CTest passed all simulator behavior tests.
+- CLI scenarios validated: normal, reject, clamp-fault, process-timeout, jam, sensor-conflict, estop, reject-bin-full.
+- Deterministic 100-part run validated with seed 42.
+- Streamlit HMI startup validated locally.
+
 ## How to Build
 
 ```bash

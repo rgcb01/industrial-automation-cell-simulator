@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         simulator.setFaultMode(faultModeFromString(options.scenario));
     }
 
-    SimulationResult result = simulator.run(options.parts);
+    SimulationResult result = simulator.run(options.parts, options.parts * 10.0 + 30.0);
     simulator.exportReports("logs");
 
     printEvents(simulator.controller());

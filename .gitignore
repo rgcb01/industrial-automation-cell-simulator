@@ -1,4 +1,6 @@
 build/
+build-clean/
+build-paper-ready/
 out/
 .vs/
 .vscode/

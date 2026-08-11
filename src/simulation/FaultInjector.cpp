@@ -40,13 +40,13 @@ void FaultInjector::apply(Inputs& inputs, double now_s) const {
             inputs.I11_RejectBinFull = true;
             break;
         case FaultInjectionMode::EmergencyStop:
-            if (now_s > 2.0) inputs.I07_EmergencyStop = true;
+            if (now_s > 0.2) inputs.I07_EmergencyStop = true;
             break;
         case FaultInjectionMode::SafetyGuardOpen:
-            if (now_s > 3.0) inputs.I10_SafetyGuardClosed = false;
+            if (now_s > 0.3) inputs.I10_SafetyGuardClosed = false;
             break;
         case FaultInjectionMode::SensorConflict:
-            if (now_s > 1.0) {
+            if (now_s > 0.2) {
                 inputs.I02_ClampClosed = true;
                 inputs.I03_ClampOpen = true;
             }

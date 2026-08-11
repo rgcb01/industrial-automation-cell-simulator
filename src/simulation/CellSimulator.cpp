@@ -71,14 +71,7 @@ void CellSimulator::updatePhysicalInputs(double dt_s) {
         phase_timer_s_ = 0.0;
         last_state_ = state;
     }
-
-    if (outputs.Q00_ConveyorMotor || outputs.Q01_ClampExtend || outputs.Q02_ClampRetract ||
-        outputs.Q03_ProcessCommand || outputs.Q04_RejectActuator) {
-        phase_timer_s_ += dt_s;
-    } else if (state == MachineState::WaitingForPart || state == MachineState::Positioning ||
-               state == MachineState::AcceptingPart || state == MachineState::RejectingPart) {
-        phase_timer_s_ = 0.0;
-    }
+    phase_timer_s_ += dt_s;
 
     if (state == MachineState::IndexingPart && outputs.Q00_ConveyorMotor && !injector_.stationBlocked()) {
         if (phase_timer_s_ >= config_.conveyor_index_time_s) {
