@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.16)
+project(industrial_automation_cell_simulator LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(cell_core
+    src/control/CellController.cpp
+    src/control/Interlocks.cpp
+    src/faults/FaultManager.cpp
+    src/io/IOManager.cpp
+    src/metrics/CycleMetrics.cpp
+    src/simulation/CellSimulator.cpp
+    src/simulation/FaultInjector.cpp
+    src/simulation/Part.cpp
+)
+
+target_include_directories(cell_core PUBLIC src)
+
+add_executable(cell_simulator src/main.cpp)
+target_link_libraries(cell_simulator PRIVATE cell_core)
+
+enable_testing()
+add_executable(cell_tests tests/test_main.cpp)
+target_link_libraries(cell_tests PRIVATE cell_core)
+add_test(NAME cell_tests COMMAND cell_tests)

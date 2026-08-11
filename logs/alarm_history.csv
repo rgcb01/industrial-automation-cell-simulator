@@ -1,0 +1,3 @@
+timestamp_s,code,message,state,part_id,severity,acknowledged,cleared,recommended_recovery
+12.40,F004,Clamp Close Timeout,CLAMPING,PART-0021,FAULT,true,true,"Inspect clamp actuator, air pressure, obstruction and closed sensor."
+28.10,F009,Sensor Conflict,CLAMPING,PART-0035,FAULT,true,true,"Inspect sensor wiring, alignment and stuck ON/OFF conditions."

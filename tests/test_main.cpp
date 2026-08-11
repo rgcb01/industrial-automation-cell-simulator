@@ -1,0 +1,260 @@
+#include <cmath>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "control/CellController.h"
+#include "control/Interlocks.h"
+#include "faults/FaultManager.h"
+#include "simulation/CellSimulator.h"
+
+using namespace cell;
+
+struct TestCase {
+    std::string name;
+    std::function<void()> fn;
+};
+
+#define REQUIRE_TRUE(expr) do { if (!(expr)) throw std::runtime_error("REQUIRE_TRUE failed: " #expr); } while (0)
+#define REQUIRE_FALSE(expr) do { if ((expr)) throw std::runtime_error("REQUIRE_FALSE failed: " #expr); } while (0)
+#define REQUIRE_EQ(a, b) do { if (!((a) == (b))) throw std::runtime_error("REQUIRE_EQ failed: " #a " == " #b); } while (0)
+#define REQUIRE_NEAR(a, b, eps) do { if (std::fabs((a) - (b)) > (eps)) throw std::runtime_error("REQUIRE_NEAR failed"); } while (0)
+
+MachineConfig fastConfig() {
+    MachineConfig cfg;
+    cfg.conveyor_index_time_s = 0.2;
+    cfg.clamp_extend_time_s = 0.1;
+    cfg.clamp_retract_time_s = 0.1;
+    cfg.process_time_s = 0.2;
+    cfg.inspection_time_s = 0.1;
+    cfg.exit_time_s = 0.2;
+    cfg.reject_actuation_time_s = 0.1;
+    cfg.part_index_timeout_s = 0.6;
+    cfg.clamp_close_timeout_s = 0.4;
+    cfg.clamp_open_timeout_s = 0.4;
+    cfg.process_timeout_s = 0.6;
+    cfg.inspection_timeout_s = 0.4;
+    cfg.exit_timeout_s = 0.6;
+    cfg.defect_probability = 0.0;
+    return cfg;
+}
+
+int main() {
+    std::vector<TestCase> tests;
+
+    tests.push_back({"normal pass cycle completes", [] {
+        CellSimulator sim(fastConfig(), 42);
+        auto result = sim.run(1, 20.0, 0.02);
+        REQUIRE_TRUE(result.completed);
+        REQUIRE_EQ(result.metrics.total_parts, 1);
+        REQUIRE_EQ(result.metrics.good_parts, 1);
+    }});
+
+    tests.push_back({"reject cycle completes", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.forceNextPartReject(true);
+        auto result = sim.run(1, 20.0, 0.02);
+        REQUIRE_TRUE(result.completed);
+        REQUIRE_EQ(result.metrics.rejected_parts, 1);
+    }});
+
+    tests.push_back({"many cycles are repeatable", [] {
+        CellSimulator sim(fastConfig(), 42);
+        auto result = sim.run(5, 60.0, 0.02);
+        REQUIRE_TRUE(result.completed);
+        REQUIRE_EQ(result.metrics.total_parts, 5);
+    }});
+
+    tests.push_back({"process blocked without clamp", [] {
+        Inputs in;
+        in.I01_StationSensor = true;
+        in.I02_ClampClosed = false;
+        REQUIRE_FALSE(Interlocks::processAllowed(in).allowed);
+    }});
+
+    tests.push_back({"process allowed with part clamp and guard", [] {
+        Inputs in;
+        in.I01_StationSensor = true;
+        in.I02_ClampClosed = true;
+        in.I03_ClampOpen = false;
+        in.I10_SafetyGuardClosed = true;
+        REQUIRE_TRUE(Interlocks::processAllowed(in).allowed);
+    }});
+
+    tests.push_back({"conveyor blocked with clamp closed", [] {
+        Inputs in;
+        in.I02_ClampClosed = true;
+        REQUIRE_FALSE(Interlocks::conveyorAllowed(in).allowed);
+    }});
+
+    tests.push_back({"unsafe manual conveyor command blocked", [] {
+        CellController controller(fastConfig());
+        Inputs in;
+        in.I02_ClampClosed = true;
+        controller.setMode(MachineMode::Manual);
+        controller.setInputs(in);
+        REQUIRE_FALSE(controller.manualCommand(ManualCommand::JogConveyor));
+    }});
+
+    tests.push_back({"safe manual conveyor command allowed", [] {
+        CellController controller(fastConfig());
+        Inputs in;
+        in.I10_SafetyGuardClosed = true;
+        in.I03_ClampOpen = true;
+        controller.setMode(MachineMode::Manual);
+        controller.setInputs(in);
+        REQUIRE_TRUE(controller.manualCommand(ManualCommand::JogConveyor));
+        REQUIRE_TRUE(controller.outputs().Q00_ConveyorMotor);
+    }});
+
+    tests.push_back({"clamp close timeout faults", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.setFaultMode(FaultInjectionMode::ClampSensorStuckOff);
+        auto result = sim.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(sim.controller().state(), MachineState::Fault);
+        REQUIRE_TRUE(sim.controller().faults().hasActiveFault());
+    }});
+
+    tests.push_back({"process timeout faults", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.setFaultMode(FaultInjectionMode::ProcessTooLong);
+        auto result = sim.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(sim.controller().state(), MachineState::Fault);
+    }});
+
+    tests.push_back({"exit timeout faults on jam", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.setFaultMode(FaultInjectionMode::PartJam);
+        auto result = sim.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(sim.controller().state(), MachineState::Fault);
+    }});
+
+    tests.push_back({"fault latches and acknowledges", [] {
+        FaultManager faults;
+        faults.raise(1.0, FaultCode::ClampCloseTimeout, MachineState::Clamping, "PART-0001");
+        REQUIRE_TRUE(faults.hasActiveFault());
+        faults.acknowledge();
+        REQUIRE_TRUE(faults.acknowledged());
+        faults.clearActive();
+        REQUIRE_FALSE(faults.hasActiveFault());
+    }});
+
+    tests.push_back({"emergency stop forces safe outputs", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.setFaultMode(FaultInjectionMode::EmergencyStop);
+        auto result = sim.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(sim.controller().state(), MachineState::EmergencyStop);
+        REQUIRE_FALSE(sim.controller().outputs().Q00_ConveyorMotor);
+        REQUIRE_FALSE(sim.controller().outputs().Q03_ProcessCommand);
+    }});
+
+    tests.push_back({"emergency reset requires released estop", [] {
+        CellController controller(fastConfig());
+        Inputs in;
+        in.I07_EmergencyStop = true;
+        controller.setInputs(in);
+        controller.tick(0.1);
+        REQUIRE_EQ(controller.state(), MachineState::EmergencyStop);
+        controller.emergencyReset();
+        REQUIRE_EQ(controller.state(), MachineState::EmergencyStop);
+    }});
+
+    tests.push_back({"sensor conflict detected", [] {
+        Inputs in;
+        Outputs out;
+        in.I02_ClampClosed = true;
+        in.I03_ClampOpen = true;
+        REQUIRE_TRUE(Interlocks::sensorConflict(in, out));
+    }});
+
+    tests.push_back({"sensor conflict scenario faults", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.setFaultMode(FaultInjectionMode::SensorConflict);
+        auto result = sim.run(1, 10.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_TRUE(sim.controller().faults().hasActiveFault());
+    }});
+
+    tests.push_back({"invalid auto process transition blocked by interlock", [] {
+        Inputs in;
+        in.I01_StationSensor = false;
+        in.I02_ClampClosed = true;
+        REQUIRE_FALSE(Interlocks::processAllowed(in).allowed);
+    }});
+
+    tests.push_back({"recovery returns to waiting when fault cleared", [] {
+        CellController controller(fastConfig());
+        controller.faults().raise(1.0, FaultCode::ClampCloseTimeout, MachineState::Clamping, "PART-0001");
+        controller.tick(0.1);
+        controller.faultAcknowledge();
+        Inputs in;
+        in.I03_ClampOpen = true;
+        controller.setInputs(in);
+        controller.reset();
+        controller.tick(0.1);
+        REQUIRE_EQ(controller.state(), MachineState::WaitingForPart);
+    }});
+
+    tests.push_back({"metrics record completed part count", [] {
+        CellSimulator sim(fastConfig(), 42);
+        auto result = sim.run(2, 40.0, 0.02);
+        REQUIRE_EQ(result.metrics.total_parts, 2);
+        REQUIRE_TRUE(result.metrics.average_cycle_time_s > 0.0);
+    }});
+
+    tests.push_back({"metrics record reject count", [] {
+        CycleMetrics metrics;
+        metrics.recordCycle(false, 5.0, 5.0);
+        auto snap = metrics.snapshot(5.0);
+        REQUIRE_EQ(snap.rejected_parts, 1);
+        REQUIRE_NEAR(snap.last_cycle_time_s, 5.0, 0.001);
+    }});
+
+    tests.push_back({"same seed creates same outcome count", [] {
+        MachineConfig cfg = fastConfig();
+        cfg.defect_probability = 0.3;
+        CellSimulator a(cfg, 42);
+        CellSimulator b(cfg, 42);
+        auto ra = a.run(20, 120.0, 0.02);
+        auto rb = b.run(20, 120.0, 0.02);
+        REQUIRE_EQ(ra.metrics.rejected_parts, rb.metrics.rejected_parts);
+        REQUIRE_EQ(ra.metrics.good_parts, rb.metrics.good_parts);
+    }});
+
+    tests.push_back({"reject bin full raises fault", [] {
+        CellSimulator sim(fastConfig(), 42);
+        sim.setFaultMode(FaultInjectionMode::RejectBinFull);
+        auto result = sim.run(1, 10.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_TRUE(sim.controller().faults().hasActiveFault());
+    }});
+
+    tests.push_back({"stop command performs controlled idle transition", [] {
+        CellController controller(fastConfig());
+        controller.start();
+        controller.tick(0.1);
+        REQUIRE_EQ(controller.state(), MachineState::WaitingForPart);
+        controller.stop();
+        controller.tick(0.1);
+        REQUIRE_EQ(controller.state(), MachineState::Idle);
+    }});
+
+    int failures = 0;
+    for (const auto& test : tests) {
+        try {
+            test.fn();
+            std::cout << "[PASS] " << test.name << '\n';
+        } catch (const std::exception& exc) {
+            ++failures;
+            std::cout << "[FAIL] " << test.name << " | " << exc.what() << '\n';
+        }
+    }
+    std::cout << "\n" << tests.size() << " tests, " << failures << " failures\n";
+    return failures == 0 ? 0 : 1;
+}

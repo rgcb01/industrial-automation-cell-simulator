@@ -1,0 +1,15 @@
+build/
+out/
+.vs/
+.vscode/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.streamlit/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.user
+Thumbs.db
+.DS_Store

@@ -1,0 +1,28 @@
+{
+  "mode": "AUTO",
+  "state": "PROCESSING",
+  "stack_light": "GREEN",
+  "current_part": "PART-0004",
+  "inputs": {
+    "EntrySensor": false,
+    "StationSensor": true,
+    "ClampClosed": true,
+    "ClampOpen": false,
+    "EmergencyStop": false,
+    "SafetyGuardClosed": true
+  },
+  "outputs": {
+    "ConveyorMotor": false,
+    "ClampExtend": false,
+    "ClampRetract": false,
+    "ProcessCommand": true,
+    "RejectActuator": false
+  },
+  "metrics": {
+    "total_parts": 4,
+    "good_parts": 4,
+    "rejected_parts": 0,
+    "fault_count": 0,
+    "average_cycle_time_s": 5.9
+  }
+}
