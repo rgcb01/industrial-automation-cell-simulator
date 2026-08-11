@@ -1,28 +1,12 @@
 {
-  "mode": "AUTO",
-  "state": "PROCESSING",
-  "stack_light": "GREEN",
-  "current_part": "PART-0004",
-  "inputs": {
-    "EntrySensor": false,
-    "StationSensor": true,
-    "ClampClosed": true,
-    "ClampOpen": false,
-    "EmergencyStop": false,
-    "SafetyGuardClosed": true
-  },
-  "outputs": {
-    "ConveyorMotor": false,
-    "ClampExtend": false,
-    "ClampRetract": false,
-    "ProcessCommand": true,
-    "RejectActuator": false
-  },
-  "metrics": {
-    "total_parts": 4,
-    "good_parts": 4,
-    "rejected_parts": 0,
-    "fault_count": 0,
-    "average_cycle_time_s": 5.9
-  }
+  "architecture": "PLC_MODBUS_DIGITAL_PLANT",
+  "plc_state": "RELEASING",
+  "fault_latched": 0,
+  "active_fault_code": 0,
+  "part_position": 1.02273,
+  "clamp_position": 2.77556e-17,
+  "modbus_connected": false,
+  "inputs": {"EntrySensor": 0, "StationSensor": 0, "ClampClosed": 0, "ClampOpen": 1, "EStopOK": 1},
+  "outputs": {"ConveyorMotor": 1, "ClampExtend": 0, "ClampRetract": 0, "ProcessStart": 0, "RejectActuator": 0},
+  "metrics": {"total_parts": 100, "good_parts": 86, "rejected_parts": 14, "mean_cycle_time_s": 6.4635}
 }

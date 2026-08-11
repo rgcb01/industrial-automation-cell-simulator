@@ -1,6 +1,7 @@
 build/
 build-clean/
 build-paper-ready/
+build-openplc/
 out/
 .vs/
 .vscode/

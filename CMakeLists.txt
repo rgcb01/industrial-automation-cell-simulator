@@ -10,7 +10,10 @@ add_library(cell_core
     src/control/Interlocks.cpp
     src/faults/FaultManager.cpp
     src/io/IOManager.cpp
+    src/integration/VirtualPlcCell.cpp
     src/metrics/CycleMetrics.cpp
+    src/plant/DigitalPlant.cpp
+    src/plc/LadderController.cpp
     src/simulation/CellSimulator.cpp
     src/simulation/FaultInjector.cpp
     src/simulation/Part.cpp
@@ -20,6 +23,9 @@ target_include_directories(cell_core PUBLIC src)
 
 add_executable(cell_simulator src/main.cpp)
 target_link_libraries(cell_simulator PRIVATE cell_core)
+
+add_executable(plc_cell_simulator src/plc_main.cpp)
+target_link_libraries(plc_cell_simulator PRIVATE cell_core)
 
 enable_testing()
 add_executable(cell_tests tests/test_main.cpp)

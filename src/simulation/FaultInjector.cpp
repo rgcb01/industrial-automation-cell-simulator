@@ -23,6 +23,39 @@ bool FaultInjector::processCompletionBlocked() const { return mode_ == FaultInje
 bool FaultInjector::inspectionCompletionBlocked() const { return mode_ == FaultInjectionMode::InspectionTimeout; }
 bool FaultInjector::stationBlocked() const { return mode_ == FaultInjectionMode::StationSensorFailure; }
 bool FaultInjector::exitBlocked() const { return mode_ == FaultInjectionMode::PartJam; }
+bool FaultInjector::clampMotionBlocked() const { return mode_ == FaultInjectionMode::ClampSensorStuckOff; }
+
+void FaultInjector::applyLegacyAliases(bool& estop_ok, bool& guard_closed, bool& reject_bin_full,
+                                       bool& clamp_closed, bool& clamp_open, double now_s) const {
+    switch (mode_) {
+        case FaultInjectionMode::ClampSensorStuckOff:
+            clamp_closed = false;
+            break;
+        case FaultInjectionMode::ClampSensorStuckOn:
+        case FaultInjectionMode::SensorConflict:
+            if (mode_ == FaultInjectionMode::ClampSensorStuckOn || now_s > 0.2) {
+                clamp_closed = true;
+                clamp_open = true;
+            }
+            break;
+        case FaultInjectionMode::RejectBinFull:
+            reject_bin_full = true;
+            break;
+        case FaultInjectionMode::EmergencyStop:
+            if (now_s > 0.2) estop_ok = false;
+            break;
+        case FaultInjectionMode::SafetyGuardOpen:
+            if (now_s > 0.3) guard_closed = false;
+            break;
+        case FaultInjectionMode::None:
+        case FaultInjectionMode::EntrySensorFailure:
+        case FaultInjectionMode::StationSensorFailure:
+        case FaultInjectionMode::ProcessTooLong:
+        case FaultInjectionMode::InspectionTimeout:
+        case FaultInjectionMode::PartJam:
+            break;
+    }
+}
 
 void FaultInjector::apply(Inputs& inputs, double now_s) const {
     switch (mode_) {

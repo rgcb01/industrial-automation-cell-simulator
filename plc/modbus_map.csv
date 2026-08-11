@@ -1,0 +1,37 @@
+area,human_address,zero_based_offset,tag_name,direction,data_type,description
+Discrete Input,10001,0,EntrySensor,PlantToPLC,BOOL,Part detected at infeed
+Discrete Input,10002,1,StationSensor,PlantToPLC,BOOL,Part at process station
+Discrete Input,10003,2,ClampOpen,PlantToPLC,BOOL,Clamp open feedback
+Discrete Input,10004,3,ClampClosed,PlantToPLC,BOOL,Clamp closed feedback
+Discrete Input,10005,4,ProcessComplete,PlantToPLC,BOOL,Process station completed cycle
+Discrete Input,10006,5,InspectionComplete,PlantToPLC,BOOL,Inspection result available
+Discrete Input,10007,6,InspectionPass,PlantToPLC,BOOL,Inspection pass result
+Discrete Input,10008,7,ExitSensor,PlantToPLC,BOOL,Part detected at exit
+Discrete Input,10009,8,GuardClosed,PlantToPLC,BOOL,Safety guard closed simulation
+Discrete Input,10010,9,EStopOK,PlantToPLC,BOOL,E-stop healthy input
+Discrete Input,10011,10,RejectBinFull,PlantToPLC,BOOL,Reject bin full sensor
+Discrete Input,10012,11,PartPresent,PlantToPLC,BOOL,Part exists in digital plant
+Discrete Input,10013,12,JamDetected,PlantToPLC,BOOL,Jam sensor or inferred jam condition
+Coil,00001,0,ConveyorMotor,PLCToPlant,BOOL,Conveyor motor command
+Coil,00002,1,ClampExtend,PLCToPlant,BOOL,Clamp extend valve command
+Coil,00003,2,ClampRetract,PLCToPlant,BOOL,Clamp retract valve command
+Coil,00004,3,ProcessStart,PLCToPlant,BOOL,Process station command
+Coil,00005,4,InspectionTrigger,PLCToPlant,BOOL,Inspection trigger command
+Coil,00006,5,RejectActuator,PLCToPlant,BOOL,Reject actuator command
+Coil,00007,6,GreenStackLight,PLCToPlant,BOOL,Green stack light
+Coil,00008,7,YellowStackLight,PLCToPlant,BOOL,Yellow stack light
+Coil,00009,8,RedStackLight,PLCToPlant,BOOL,Red stack light
+Coil,00017,16,StartCommand,HMIToPLC,BOOL,Start request
+Coil,00018,17,StopCommand,HMIToPLC,BOOL,Controlled stop request
+Coil,00019,18,ResetCommand,HMIToPLC,BOOL,Fault reset request
+Coil,00020,19,FaultAck,HMIToPLC,BOOL,Fault acknowledge request
+Coil,00021,20,AutoMode,HMIToPLC,BOOL,Automatic mode select
+Coil,00022,21,ManualMode,HMIToPLC,BOOL,Manual mode select
+Coil,00023,22,ManualConveyorJog,HMIToPLC,BOOL,Manual conveyor jog request
+Coil,00024,23,ManualClampExtend,HMIToPLC,BOOL,Manual clamp extend request
+Coil,00025,24,ManualClampRetract,HMIToPLC,BOOL,Manual clamp retract request
+Coil,00026,25,ManualProcess,HMIToPLC,BOOL,Manual process request
+Coil,00027,26,ManualReject,HMIToPLC,BOOL,Manual reject request
+Holding Register,40011,10,ActiveFaultCode,PLCToHMI,INT,Current PLC fault code number
+Holding Register,40012,11,ActiveFaultSeverity,PLCToHMI,INT,0 info 1 warning 2 fault 3 safety
+Holding Register,40013,12,SequenceState,PLCToHMI,INT,Current sequence state code

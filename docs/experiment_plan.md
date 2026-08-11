@@ -1,16 +1,17 @@
-# Future Experiment Plan
+# Future PLC Integration Experiment Plan
 
 This document prepares the simulator for a later paper-ready experiment. It does not freeze results yet.
 
 ## Proposed Experiment
 
-Run 100 deterministic production cycles.
+Run 100 deterministic production cycles with OpenPLC Runtime controlling the C++ digital plant over Modbus TCP.
 
 Seed: `42`
 
 ## Controlled Fault Scenarios
 
 - Clamp Close Timeout
+- Process Timeout
 - Part Jam
 - Sensor Conflict
 - Emergency Stop
@@ -21,6 +22,7 @@ Seed: `42`
 | Measurement | Description |
 |---|---|
 | Detection latency | Time from injected fault condition to latched fault |
+| PLC scan count | Number of PLC scans from start to detection/completion |
 | Safe-state response | Whether unsafe outputs were disabled |
 | Recovery time | Time from acknowledgement/reset to production-ready state |
 | Cycle time impact | Difference between nominal and disturbed cycle time |

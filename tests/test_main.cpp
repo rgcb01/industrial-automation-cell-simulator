@@ -8,6 +8,8 @@
 #include "control/CellController.h"
 #include "control/Interlocks.h"
 #include "faults/FaultManager.h"
+#include "integration/VirtualPlcCell.h"
+#include "plc/LadderController.h"
 #include "simulation/CellSimulator.h"
 
 using namespace cell;
@@ -243,6 +245,92 @@ int main() {
         controller.stop();
         controller.tick(0.1);
         REQUIRE_EQ(controller.state(), MachineState::Idle);
+    }});
+
+    tests.push_back({"virtual PLC normal cycle completes", [] {
+        VirtualPlcCell cell(fastConfig(), 42);
+        auto result = cell.run(1, 20.0, 0.02);
+        REQUIRE_TRUE(result.completed);
+        REQUIRE_EQ(result.total_parts, 1);
+        REQUIRE_EQ(result.fault_code, 0);
+    }});
+
+    tests.push_back({"virtual PLC reject cycle completes", [] {
+        VirtualPlcCell cell(fastConfig(), 42);
+        cell.forceNextPartReject(true);
+        auto result = cell.run(1, 20.0, 0.02);
+        REQUIRE_TRUE(result.completed);
+        REQUIRE_EQ(result.rejected_parts, 1);
+    }});
+
+    tests.push_back({"virtual PLC blocks conveyor with clamp closed", [] {
+        LadderController plc(fastConfig());
+        PlcInputs inputs;
+        inputs.estop_ok = true;
+        inputs.guard_closed = true;
+        inputs.clamp_closed = true;
+        inputs.clamp_open = false;
+        PlcCommands commands;
+        commands.manual_mode = true;
+        commands.auto_mode = false;
+        commands.manual_conveyor_jog = true;
+        plc.setCommands(commands);
+        plc.scan(inputs, 0.02);
+        REQUIRE_FALSE(plc.outputs().conveyor_motor);
+    }});
+
+    tests.push_back({"virtual PLC process permissive requires clamp", [] {
+        LadderController plc(fastConfig());
+        PlcInputs inputs;
+        inputs.estop_ok = true;
+        inputs.guard_closed = true;
+        inputs.station_sensor = true;
+        inputs.clamp_closed = false;
+        PlcCommands commands;
+        commands.manual_mode = true;
+        commands.auto_mode = false;
+        commands.manual_process = true;
+        plc.setCommands(commands);
+        plc.scan(inputs, 0.02);
+        REQUIRE_FALSE(plc.outputs().process_start);
+    }});
+
+    tests.push_back({"virtual PLC e-stop clears unsafe outputs", [] {
+        LadderController plc(fastConfig());
+        PlcInputs inputs;
+        inputs.estop_ok = false;
+        PlcCommands commands;
+        commands.start = true;
+        plc.setCommands(commands);
+        plc.scan(inputs, 0.02);
+        REQUIRE_TRUE(plc.status().fault_latched);
+        REQUIRE_EQ(plc.status().active_fault_code, 1);
+        REQUIRE_FALSE(plc.outputs().conveyor_motor);
+        REQUIRE_FALSE(plc.outputs().process_start);
+    }});
+
+    tests.push_back({"virtual PLC clamp timeout detected", [] {
+        VirtualPlcCell cell(fastConfig(), 42);
+        cell.setFaultMode(FaultInjectionMode::ClampSensorStuckOff);
+        auto result = cell.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(result.fault_code, 4);
+    }});
+
+    tests.push_back({"virtual PLC process timeout detected", [] {
+        VirtualPlcCell cell(fastConfig(), 42);
+        cell.setFaultMode(FaultInjectionMode::ProcessTooLong);
+        auto result = cell.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(result.fault_code, 6);
+    }});
+
+    tests.push_back({"virtual PLC sensor conflict detected", [] {
+        VirtualPlcCell cell(fastConfig(), 42);
+        cell.setFaultMode(FaultInjectionMode::SensorConflict);
+        auto result = cell.run(1, 20.0, 0.02);
+        REQUIRE_FALSE(result.completed);
+        REQUIRE_EQ(result.fault_code, 9);
     }});
 
     int failures = 0;

@@ -31,6 +31,9 @@ public:
     bool inspectionCompletionBlocked() const;
     bool stationBlocked() const;
     bool exitBlocked() const;
+    bool clampMotionBlocked() const;
+    void applyLegacyAliases(bool& estop_ok, bool& guard_closed, bool& reject_bin_full,
+                            bool& clamp_closed, bool& clamp_open, double now_s) const;
     void apply(Inputs& inputs, double now_s) const;
 
 private:

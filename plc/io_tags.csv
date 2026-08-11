@@ -1,0 +1,37 @@
+tag_name,direction,modbus_address,data_type,description
+EntrySensor,INPUT,10001,BOOL,Part detected at infeed
+StationSensor,INPUT,10002,BOOL,Part at process station
+ClampOpen,INPUT,10003,BOOL,Clamp open feedback
+ClampClosed,INPUT,10004,BOOL,Clamp closed feedback
+ProcessComplete,INPUT,10005,BOOL,Process complete feedback
+InspectionComplete,INPUT,10006,BOOL,Inspection complete feedback
+InspectionPass,INPUT,10007,BOOL,Inspection pass feedback
+ExitSensor,INPUT,10008,BOOL,Part detected at exit
+GuardClosed,INPUT,10009,BOOL,Guard closed permissive
+EStopOK,INPUT,10010,BOOL,E-stop healthy input
+RejectBinFull,INPUT,10011,BOOL,Reject bin full feedback
+PartPresent,INPUT,10012,BOOL,Part loaded in plant
+JamDetected,INPUT,10013,BOOL,Jam detected signal
+ConveyorMotor,OUTPUT,00001,BOOL,Conveyor drive command
+ClampExtend,OUTPUT,00002,BOOL,Clamp extend command
+ClampRetract,OUTPUT,00003,BOOL,Clamp retract command
+ProcessStart,OUTPUT,00004,BOOL,Process station command
+InspectionTrigger,OUTPUT,00005,BOOL,Inspection trigger command
+RejectActuator,OUTPUT,00006,BOOL,Reject actuator command
+GreenStackLight,OUTPUT,00007,BOOL,Healthy running indication
+YellowStackLight,OUTPUT,00008,BOOL,Stopped manual or warning indication
+RedStackLight,OUTPUT,00009,BOOL,Fault or E-stop indication
+StartCommand,CONTROL,00017,BOOL,Start request from HMI
+StopCommand,CONTROL,00018,BOOL,Stop request from HMI
+ResetCommand,CONTROL,00019,BOOL,Reset request from HMI
+FaultAck,CONTROL,00020,BOOL,Fault acknowledge request from HMI
+AutoMode,CONTROL,00021,BOOL,Automatic mode select
+ManualMode,CONTROL,00022,BOOL,Manual mode select
+ManualConveyorJog,CONTROL,00023,BOOL,Manual conveyor jog
+ManualClampExtend,CONTROL,00024,BOOL,Manual clamp extend
+ManualClampRetract,CONTROL,00025,BOOL,Manual clamp retract
+ManualProcess,CONTROL,00026,BOOL,Manual process command
+ManualReject,CONTROL,00027,BOOL,Manual reject command
+ActiveFaultCode,STATUS,40011,INT,Active PLC fault code
+ActiveFaultSeverity,STATUS,40012,INT,Active PLC fault severity
+SequenceState,STATUS,40013,INT,PLC sequence state code
