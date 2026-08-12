@@ -16,7 +16,7 @@ Industrial automation engineers need to understand how PLC logic, sensors, actua
 
 A virtual manufacturing cell prepared for OpenPLC Runtime. The control sequence is represented as IEC 61131-3 logic, the physical equipment is simulated as a C++ digital plant, the communication boundary is documented as Modbus TCP, and a Streamlit HMI displays state, I/O, alarms and diagnostics.
 
-The current repository includes an offline C++ PLC integration harness for deterministic validation. Live OpenPLC runtime execution is the remaining step before experiment freeze.
+The current repository includes an offline C++ PLC integration harness and a live Modbus TCP mode for OpenPLC Runtime v4.
 
 ## Architecture
 
@@ -68,6 +68,8 @@ The Modbus map is documented in:
 - [`plc/io_tags.csv`](plc/io_tags.csv)
 
 Human-readable addresses are 1-based. Internal offsets for most Modbus libraries are 0-based.
+
+Live OpenPLC slave mode maps simulated plant sensors to writable `%MX2.x` memory coils because Modbus discrete inputs are read-only from a client. PLC actuator outputs remain mapped to `%QX`, and HMI commands are mapped to `%MX0.x`.
 
 ## Automatic Sequence
 
@@ -160,6 +162,13 @@ PLC/digital-plant integration harness:
 ./build/plc_cell_simulator --scenario normal --parts 100 --seed 42
 ```
 
+Live OpenPLC Runtime mode:
+
+```bash
+./build/cell_simulator --mode plc --health-check --plc-host 127.0.0.1 --plc-port 5020
+./build/cell_simulator --mode plc --plc-host 127.0.0.1 --plc-port 5020 --parts 1 --seed 42 --poll-ms 20
+```
+
 ## OpenPLC Setup
 
 See [`docs/openplc_setup.md`](docs/openplc_setup.md).
@@ -197,6 +206,8 @@ Current local validation:
 
 - Clean CMake/Ninja build completed with GNU C++ 16.1.0.
 - CTest passed.
+- Live Modbus health check passed against `127.0.0.1:5020`.
+- Live normal one-part cycle completed against OpenPLC Modbus TCP.
 - Offline PLC integration scenarios passed.
 - 100-part seed-42 offline PLC run completed.
 - Streamlit HMI startup was validated locally.
@@ -220,13 +231,13 @@ Planned OpenPLC screenshots:
 
 ## Limitations
 
-- OpenPLC virtual runtime is not yet validated on this machine.
+- OpenPLC Runtime v4 Modbus TCP connectivity was validated on `127.0.0.1:5020`.
 - Software simulation only.
 - No physical PLC hardware.
 - No certified safety logic.
 - No SIL/PL validation.
 - No real industrial I/O.
-- Modbus TCP integration is documented and mapped, but live OpenPLC communication still needs runtime validation.
+- Fault-case live validation still requires confirming OpenPLC Runtime is running the latest imported XML with located variables.
 - Physics are simplified.
 - Streamlit is not an industrial HMI platform.
 
@@ -238,4 +249,4 @@ No technical paper, DOI, Zenodo record or v1.0.0 release is created in this vers
 
 ## Interview Summary
 
-I built a virtual PLC-controlled manufacturing cell. The control sequence, timers, interlocks, alarms and manual mode are represented as IEC 61131-3 logic prepared for OpenPLC. A C++ program acts as the digital plant and simulates conveyor motion, sensors, clamp dynamics, processing, inspection and physical faults. The PLC and plant boundary is documented as Modbus TCP, and a Streamlit HMI exposes machine state, I/O, alarms and fault injection outputs. I validated normal production, interlocks, emergency-stop behavior and controlled fault scenarios with an offline integration harness, with live OpenPLC runtime validation still pending.
+I built a virtual PLC-controlled manufacturing cell. The control sequence, timers, interlocks, alarms and manual mode are represented as IEC 61131-3 logic prepared for OpenPLC. A C++ program acts as the digital plant and simulates conveyor motion, sensors, clamp dynamics, processing, inspection and physical faults. The PLC and plant communicate over Modbus TCP, and a Streamlit HMI exposes machine state, I/O, alarms and fault injection outputs. I validated Modbus connectivity and a live one-part cycle against OpenPLC Runtime, with live fault-case validation still pending after loading the latest located-variable PLC XML.

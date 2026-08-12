@@ -10,6 +10,7 @@
 #include "faults/FaultManager.h"
 #include "integration/VirtualPlcCell.h"
 #include "plc/LadderController.h"
+#include "plc/PlcIoMap.h"
 #include "simulation/CellSimulator.h"
 
 using namespace cell;
@@ -331,6 +332,32 @@ int main() {
         auto result = cell.run(1, 20.0, 0.02);
         REQUIRE_FALSE(result.completed);
         REQUIRE_EQ(result.fault_code, 9);
+    }});
+
+    tests.push_back({"modbus plant input packing follows documented order", [] {
+        PlcInputs inputs;
+        inputs.entry_sensor = true;
+        inputs.clamp_open = true;
+        inputs.estop_ok = true;
+        inputs.part_present = true;
+        auto packed = packPlantInputs(inputs);
+        REQUIRE_EQ(static_cast<int>(packed.size()), PlcIoOffsets::PlantInputCount);
+        REQUIRE_TRUE(packed[0]);
+        REQUIRE_TRUE(packed[2]);
+        REQUIRE_TRUE(packed[9]);
+        REQUIRE_TRUE(packed[11]);
+        REQUIRE_FALSE(packed[1]);
+    }});
+
+    tests.push_back({"modbus output unpacking follows documented order", [] {
+        std::vector<bool> coils = {true, false, true, false, true, false, true, false, true};
+        auto outputs = unpackPlcOutputs(coils);
+        REQUIRE_TRUE(outputs.conveyor_motor);
+        REQUIRE_TRUE(outputs.clamp_retract);
+        REQUIRE_TRUE(outputs.inspection_trigger);
+        REQUIRE_TRUE(outputs.green_stack_light);
+        REQUIRE_TRUE(outputs.red_stack_light);
+        REQUIRE_FALSE(outputs.clamp_extend);
     }});
 
     int failures = 0;

@@ -14,12 +14,17 @@ add_library(cell_core
     src/metrics/CycleMetrics.cpp
     src/plant/DigitalPlant.cpp
     src/plc/LadderController.cpp
+    src/plc/ModbusClient.cpp
+    src/plc/PlcIoMap.cpp
     src/simulation/CellSimulator.cpp
     src/simulation/FaultInjector.cpp
     src/simulation/Part.cpp
 )
 
 target_include_directories(cell_core PUBLIC src)
+if(WIN32)
+    target_link_libraries(cell_core PUBLIC ws2_32)
+endif()
 
 add_executable(cell_simulator src/main.cpp)
 target_link_libraries(cell_simulator PRIVATE cell_core)

@@ -1,22 +1,64 @@
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 
+#include "plant/DigitalPlant.h"
+#include "plc/ModbusClient.h"
+#include "plc/PlcIoMap.h"
 #include "simulation/CellSimulator.h"
 
 using namespace cell;
 
 struct CliOptions {
+    std::string mode = "standalone";
     std::string scenario = "normal";
+    std::string fault = "none";
+    std::string plc_host = "127.0.0.1";
+    int plc_port = 5020;
+    int modbus_unit = 1;
+    int poll_ms = 20;
     int parts = 1;
     unsigned seed = 42;
     double speed = 20.0;
+    bool help = false;
+    bool health_check = false;
 };
+
+void printHelp() {
+    std::cout << "Usage:\n"
+              << "  cell_simulator --mode standalone --scenario normal --parts 1 --seed 42\n"
+              << "  cell_simulator --mode plc --plc-host 127.0.0.1 --plc-port 5020 --parts 1 --seed 42\n"
+              << "  cell_simulator --mode plc --health-check --plc-host 127.0.0.1 --plc-port 5020\n\n"
+              << "Options:\n"
+              << "  --mode standalone|plc\n"
+              << "  --scenario normal|reject|clamp-fault|process-timeout|jam|sensor-conflict|estop|reject-bin-full\n"
+              << "  --fault none|clamp-stuck|clamp-sensor-off|station-sensor-off|process-timeout|inspection-timeout|exit-jam|sensor-conflict|reject-bin-full|estop|guard-open\n"
+              << "  --plc-host HOST\n"
+              << "  --plc-port PORT\n"
+              << "  --modbus-unit ID\n"
+              << "  --poll-ms MS\n"
+              << "  --parts N\n"
+              << "  --seed N\n"
+              << "  --speed N\n";
+}
 
 CliOptions parseArgs(int argc, char** argv) {
     CliOptions options;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--scenario" && i + 1 < argc) options.scenario = argv[++i];
+        if (arg == "--help" || arg == "-h") options.help = true;
+        else if (arg == "--health-check") options.health_check = true;
+        else if (arg == "--mode" && i + 1 < argc) options.mode = argv[++i];
+        else if (arg == "--scenario" && i + 1 < argc) options.scenario = argv[++i];
+        else if (arg == "--fault" && i + 1 < argc) options.fault = argv[++i];
+        else if (arg == "--plc-host" && i + 1 < argc) options.plc_host = argv[++i];
+        else if (arg == "--plc-port" && i + 1 < argc) options.plc_port = std::stoi(argv[++i]);
+        else if (arg == "--modbus-unit" && i + 1 < argc) options.modbus_unit = std::stoi(argv[++i]);
+        else if (arg == "--poll-ms" && i + 1 < argc) options.poll_ms = std::stoi(argv[++i]);
         else if (arg == "--parts" && i + 1 < argc) options.parts = std::stoi(argv[++i]);
         else if (arg == "--seed" && i + 1 < argc) options.seed = static_cast<unsigned>(std::stoul(argv[++i]));
         else if (arg == "--speed" && i + 1 < argc) options.speed = std::stod(argv[++i]);
@@ -24,34 +66,40 @@ CliOptions parseArgs(int argc, char** argv) {
     return options;
 }
 
+FaultInjectionMode liveFaultFromString(const std::string& name) {
+    if (name == "none") return FaultInjectionMode::None;
+    if (name == "clamp-stuck" || name == "clamp-sensor-off") return FaultInjectionMode::ClampSensorStuckOff;
+    if (name == "station-sensor-off") return FaultInjectionMode::StationSensorFailure;
+    if (name == "process-timeout") return FaultInjectionMode::ProcessTooLong;
+    if (name == "inspection-timeout") return FaultInjectionMode::InspectionTimeout;
+    if (name == "exit-jam") return FaultInjectionMode::PartJam;
+    if (name == "sensor-conflict") return FaultInjectionMode::SensorConflict;
+    if (name == "reject-bin-full") return FaultInjectionMode::RejectBinFull;
+    if (name == "estop") return FaultInjectionMode::EmergencyStop;
+    if (name == "guard-open") return FaultInjectionMode::SafetyGuardOpen;
+    return faultModeFromString(name);
+}
+
 void printEvents(const CellController& controller) {
     for (const auto& event : controller.events()) {
-        std::cout << "[" << event.timestamp_s << "] "
-                  << event.level << " | "
-                  << toString(event.state) << " | "
-                  << (event.part_id.empty() ? "-" : event.part_id) << " | "
-                  << event.message << '\n';
+        std::cout << "[" << event.timestamp_s << "] " << event.level << " | " << toString(event.state) << " | "
+                  << (event.part_id.empty() ? "-" : event.part_id) << " | " << event.message << '\n';
     }
 }
 
-int main(int argc, char** argv) {
-    CliOptions options = parseArgs(argc, argv);
+int runStandalone(const CliOptions& options) {
     MachineConfig config;
     config.simulation_speed = options.speed;
-
     CellSimulator simulator(config, options.seed);
-    if (options.scenario == "reject") {
-        simulator.forceNextPartReject(true);
-    } else {
-        simulator.setFaultMode(faultModeFromString(options.scenario));
-    }
+    if (options.scenario == "reject") simulator.forceNextPartReject(true);
+    else simulator.setFaultMode(faultModeFromString(options.scenario));
 
     SimulationResult result = simulator.run(options.parts, options.parts * 10.0 + 30.0);
     simulator.exportReports("logs");
-
     printEvents(simulator.controller());
     const auto metrics = result.metrics;
     std::cout << "\nSimulation summary\n";
+    std::cout << "Mode: standalone\n";
     std::cout << "Scenario: " << options.scenario << '\n';
     std::cout << "Final state: " << toString(result.final_state) << '\n';
     std::cout << "Completed: " << (result.completed ? "true" : "false") << '\n';
@@ -60,17 +108,156 @@ int main(int argc, char** argv) {
     std::cout << "Rejected parts: " << metrics.rejected_parts << '\n';
     std::cout << "Average cycle time: " << metrics.average_cycle_time_s << " s\n";
     std::cout << "Fault count: " << metrics.fault_count << '\n';
-    std::cout << "Downtime: " << metrics.downtime_s << " s\n";
-    std::cout << "Reports exported to logs/\n";
-
-    if (simulator.controller().faults().hasActiveFault()) {
-        std::cout << "\nActive faults\n";
-        for (const auto& fault : simulator.controller().faults().activeFaults()) {
-            std::cout << faultCodeId(fault.code) << " | "
-                      << fault.message << " | "
-                      << toString(fault.severity) << " | "
-                      << fault.recommended_recovery << '\n';
-        }
-    }
     return result.completed || result.fault_history_count > 0 ? 0 : 1;
+}
+
+double avg(const std::vector<double>& values) {
+    if (values.empty()) return 0.0;
+    double sum = 0.0;
+    for (double v : values) sum += v;
+    return sum / values.size();
+}
+
+double percentile(std::vector<double> values, double p) {
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    size_t idx = static_cast<size_t>((values.size() - 1) * p);
+    return values[idx];
+}
+
+bool healthCheck(ModbusClient& plc, const CliOptions& options) {
+    auto t0 = std::chrono::steady_clock::now();
+    bool connected = plc.connect();
+    auto t1 = std::chrono::steady_clock::now();
+    std::vector<bool> coils, inputs;
+    std::vector<uint16_t> regs;
+    bool coils_ok = connected && plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, coils);
+    bool inputs_ok = connected && plc.readCoils(PlcIoOffsets::PlantInputBase, PlcIoOffsets::PlantInputCount, inputs);
+    bool regs_ok = connected && plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs);
+    PlcCommands command_probe;
+    command_probe.auto_mode = true;
+    bool command_write_ok = connected && plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(command_probe));
+    std::vector<bool> command_readback;
+    bool command_readback_ok = command_write_ok && plc.readCoils(PlcIoOffsets::CommandBase, PlcIoOffsets::CommandCount, command_readback) &&
+                                command_readback.size() >= 5 && command_readback[4];
+    PlcInputs plant_probe;
+    plant_probe.clamp_open = true;
+    plant_probe.guard_closed = true;
+    plant_probe.estop_ok = true;
+    plant_probe.part_present = true;
+    bool plant_write_ok = connected && plc.writeMultipleCoils(PlcIoOffsets::PlantInputBase, packPlantInputs(plant_probe));
+    std::vector<bool> plant_readback;
+    bool plant_readback_ok = plant_write_ok && plc.readCoils(PlcIoOffsets::PlantInputBase, PlcIoOffsets::PlantInputCount, plant_readback) &&
+                              plant_readback.size() >= 12 && plant_readback[2] && plant_readback[8] && plant_readback[9] && plant_readback[11];
+    std::cout << "OpenPLC Modbus TCP: " << (connected ? "CONNECTED" : "DISCONNECTED") << '\n';
+    std::cout << "Host: " << options.plc_host << '\n';
+    std::cout << "Port: " << options.plc_port << '\n';
+    std::cout << "Unit ID: " << options.modbus_unit << '\n';
+    std::cout << "Read PLC output coils: " << (coils_ok ? "PASS" : "FAIL") << '\n';
+    std::cout << "Read plant input memory coils: " << (inputs_ok ? "PASS" : "FAIL") << '\n';
+    std::cout << "Write/read HMI command coils: " << (command_readback_ok ? "PASS" : "FAIL") << '\n';
+    std::cout << "Write/read plant sensor coils: " << (plant_readback_ok ? "PASS" : "FAIL") << '\n';
+    std::cout << "Read status registers: " << (regs_ok ? "PASS" : "FAIL") << '\n';
+    std::cout << "Connection time: " << std::chrono::duration<double, std::milli>(t1 - t0).count() << " ms\n";
+    if (!connected) std::cout << "Error: " << plc.lastError() << '\n';
+    return connected && coils_ok && inputs_ok && command_readback_ok && plant_readback_ok;
+}
+
+int runLivePlc(const CliOptions& options) {
+    ModbusClient plc(options.plc_host, options.plc_port, static_cast<uint8_t>(options.modbus_unit));
+    if (options.health_check) return healthCheck(plc, options) ? 0 : 1;
+    if (!healthCheck(plc, options)) return 1;
+
+    MachineConfig config;
+    config.defect_probability = 0.10;
+    DigitalPlant plant(config, options.seed);
+    if (options.scenario == "reject") plant.forceNextPartReject(true);
+    plant.setFaultMode(liveFaultFromString(options.fault == "none" ? options.scenario : options.fault));
+
+    PlcCommands commands;
+    commands.auto_mode = true;
+    commands.start = true;
+    PlcOutputs outputs;
+    PlcStatus status;
+    std::filesystem::create_directories("logs");
+    std::ofstream log("logs/plc_plant_events.csv");
+    log << "timestamp,source,plc_sequence,event,part_id,tag,value,fault_code,round_trip_ms\n";
+
+    const double dt_s = options.poll_ms / 1000.0;
+    const int max_polls = static_cast<int>((options.parts * 20.0 + 60.0) / dt_s);
+    PlantSnapshot last_snapshot;
+    PlcOutputs last_outputs;
+    int last_fault_code = -1;
+    for (int poll = 0; poll < max_polls; ++poll) {
+        plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));
+        commands.start = false;
+
+        std::vector<bool> coil_values;
+        if (!plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, coil_values)) {
+            std::cout << "Modbus read outputs failed: " << plc.lastError() << '\n';
+            return 1;
+        }
+        outputs = unpackPlcOutputs(coil_values);
+        plant.step(outputs, status.sequence_state, dt_s);
+
+        if (!plc.writeMultipleCoils(PlcIoOffsets::PlantInputBase, packPlantInputs(plant.inputs()))) {
+            std::cout << "Modbus write plant inputs failed: " << plc.lastError() << '\n';
+            return 1;
+        }
+        std::vector<uint16_t> regs;
+        if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
+            status = unpackStatusRegisters(regs, status);
+        }
+
+        auto snap = plant.snapshot();
+        bool output_changed = outputs.conveyor_motor != last_outputs.conveyor_motor ||
+                              outputs.clamp_extend != last_outputs.clamp_extend ||
+                              outputs.clamp_retract != last_outputs.clamp_retract ||
+                              outputs.process_start != last_outputs.process_start ||
+                              outputs.inspection_trigger != last_outputs.inspection_trigger ||
+                              outputs.reject_actuator != last_outputs.reject_actuator;
+        bool plant_changed = snap.total_parts != last_snapshot.total_parts || snap.part_loaded != last_snapshot.part_loaded;
+        bool fault_changed = status.active_fault_code != last_fault_code;
+        if (output_changed || plant_changed || fault_changed) {
+            double rt = plc.timing().round_trip_ms.empty() ? 0.0 : plc.timing().round_trip_ms.back();
+            log << snap.time_s << ",PLANT," << toString(status.sequence_state) << ",poll transition,,part_position,"
+                << snap.part_position << ',' << status.active_fault_code << ',' << rt << '\n';
+        }
+        last_snapshot = snap;
+        last_outputs = outputs;
+        last_fault_code = status.active_fault_code;
+        if (snap.total_parts >= options.parts) break;
+        if (status.active_fault_code != 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(options.poll_ms));
+    }
+
+    plant.exportSnapshotJson("logs/hmi_snapshot.json", outputs, status);
+    const auto snap = plant.snapshot();
+    const auto& timing = plc.timing().round_trip_ms;
+    std::cout << "\nLive PLC simulation summary\n";
+    std::cout << "Mode: plc\n";
+    std::cout << "Completed: " << (snap.total_parts >= options.parts ? "true" : "false") << '\n';
+    std::cout << "Total parts: " << snap.total_parts << '\n';
+    std::cout << "Good parts: " << snap.good_parts << '\n';
+    std::cout << "Rejected parts: " << snap.rejected_parts << '\n';
+    std::cout << "Active fault code: " << status.active_fault_code << '\n';
+    std::cout << "Mean cycle time: " << snap.mean_cycle_time_s << " s\n";
+    std::cout << "Poll count: " << plc.timing().poll_count << '\n';
+    std::cout << "Average round trip: " << avg(timing) << " ms\n";
+    std::cout << "Median round trip: " << percentile(timing, 0.50) << " ms\n";
+    std::cout << "P95 round trip: " << percentile(timing, 0.95) << " ms\n";
+    std::cout << "Max round trip: " << percentile(timing, 1.00) << " ms\n";
+    std::cout << "Communication failures: " << plc.timing().failures << '\n';
+    std::cout << "Reconnect count: " << plc.timing().reconnects << '\n';
+    return (snap.total_parts >= options.parts || status.active_fault_code != 0) ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    CliOptions options = parseArgs(argc, argv);
+    if (options.help) {
+        printHelp();
+        return 0;
+    }
+    if (options.mode == "plc") return runLivePlc(options);
+    return runStandalone(options);
 }

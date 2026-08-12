@@ -19,7 +19,7 @@ def tcp_open(host: str, port: int, timeout: float = 1.0) -> bool:
 def main() -> int:
     snapshot_path = ROOT / "logs" / "hmi_snapshot.json"
     print("Stack health check")
-    print(f"OpenPLC Modbus TCP 127.0.0.1:502: {'reachable' if tcp_open('127.0.0.1', 502) else 'not reachable'}")
+    print(f"OpenPLC Modbus TCP 127.0.0.1:5020: {'reachable' if tcp_open('127.0.0.1', 5020) else 'not reachable'}")
     print(f"Streamlit HMI 127.0.0.1:8504: {'reachable' if tcp_open('127.0.0.1', 8504) else 'not reachable'}")
     print(f"Plant snapshot: {'present' if snapshot_path.exists() else 'missing'}")
     if snapshot_path.exists():

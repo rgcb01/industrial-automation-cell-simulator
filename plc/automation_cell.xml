@@ -14,43 +14,43 @@
       <pou name="AutomationCell" pouType="program">
         <interface>
           <inputVars>
-            <variable name="EntrySensor"><type><BOOL/></type></variable>
-            <variable name="StationSensor"><type><BOOL/></type></variable>
-            <variable name="ClampOpen"><type><BOOL/></type></variable>
-            <variable name="ClampClosed"><type><BOOL/></type></variable>
-            <variable name="ProcessComplete"><type><BOOL/></type></variable>
-            <variable name="InspectionComplete"><type><BOOL/></type></variable>
-            <variable name="InspectionPass"><type><BOOL/></type></variable>
-            <variable name="ExitSensor"><type><BOOL/></type></variable>
-            <variable name="GuardClosed"><type><BOOL/></type></variable>
-            <variable name="EStopOK"><type><BOOL/></type></variable>
-            <variable name="RejectBinFull"><type><BOOL/></type></variable>
-            <variable name="PartPresent"><type><BOOL/></type></variable>
-            <variable name="JamDetected"><type><BOOL/></type></variable>
+            <variable name="EntrySensor" address="%MX2.0"><type><BOOL/></type></variable>
+            <variable name="StationSensor" address="%MX2.1"><type><BOOL/></type></variable>
+            <variable name="ClampOpen" address="%MX2.2"><type><BOOL/></type></variable>
+            <variable name="ClampClosed" address="%MX2.3"><type><BOOL/></type></variable>
+            <variable name="ProcessComplete" address="%MX2.4"><type><BOOL/></type></variable>
+            <variable name="InspectionComplete" address="%MX2.5"><type><BOOL/></type></variable>
+            <variable name="InspectionPass" address="%MX2.6"><type><BOOL/></type></variable>
+            <variable name="ExitSensor" address="%MX2.7"><type><BOOL/></type></variable>
+            <variable name="GuardClosed" address="%MX3.0"><type><BOOL/></type></variable>
+            <variable name="EStopOK" address="%MX3.1"><type><BOOL/></type></variable>
+            <variable name="RejectBinFull" address="%MX3.2"><type><BOOL/></type></variable>
+            <variable name="PartPresent" address="%MX3.3"><type><BOOL/></type></variable>
+            <variable name="JamDetected" address="%MX3.4"><type><BOOL/></type></variable>
           </inputVars>
           <outputVars>
-            <variable name="ConveyorMotor"><type><BOOL/></type></variable>
-            <variable name="ClampExtend"><type><BOOL/></type></variable>
-            <variable name="ClampRetract"><type><BOOL/></type></variable>
-            <variable name="ProcessStart"><type><BOOL/></type></variable>
-            <variable name="InspectionTrigger"><type><BOOL/></type></variable>
-            <variable name="RejectActuator"><type><BOOL/></type></variable>
-            <variable name="GreenStackLight"><type><BOOL/></type></variable>
-            <variable name="YellowStackLight"><type><BOOL/></type></variable>
-            <variable name="RedStackLight"><type><BOOL/></type></variable>
+            <variable name="ConveyorMotor" address="%QX0.0"><type><BOOL/></type></variable>
+            <variable name="ClampExtend" address="%QX0.1"><type><BOOL/></type></variable>
+            <variable name="ClampRetract" address="%QX0.2"><type><BOOL/></type></variable>
+            <variable name="ProcessStart" address="%QX0.3"><type><BOOL/></type></variable>
+            <variable name="InspectionTrigger" address="%QX0.4"><type><BOOL/></type></variable>
+            <variable name="RejectActuator" address="%QX0.5"><type><BOOL/></type></variable>
+            <variable name="GreenStackLight" address="%QX0.6"><type><BOOL/></type></variable>
+            <variable name="YellowStackLight" address="%QX0.7"><type><BOOL/></type></variable>
+            <variable name="RedStackLight" address="%QX1.0"><type><BOOL/></type></variable>
           </outputVars>
           <localVars>
-            <variable name="StartCommand"><type><BOOL/></type></variable>
-            <variable name="StopCommand"><type><BOOL/></type></variable>
-            <variable name="ResetCommand"><type><BOOL/></type></variable>
-            <variable name="FaultAck"><type><BOOL/></type></variable>
-            <variable name="AutoMode"><type><BOOL/></type></variable>
-            <variable name="ManualMode"><type><BOOL/></type></variable>
-            <variable name="ManualConveyorJog"><type><BOOL/></type></variable>
-            <variable name="ManualClampExtend"><type><BOOL/></type></variable>
-            <variable name="ManualClampRetract"><type><BOOL/></type></variable>
-            <variable name="ManualProcess"><type><BOOL/></type></variable>
-            <variable name="ManualReject"><type><BOOL/></type></variable>
+            <variable name="StartCommand" address="%MX0.0"><type><BOOL/></type></variable>
+            <variable name="StopCommand" address="%MX0.1"><type><BOOL/></type></variable>
+            <variable name="ResetCommand" address="%MX0.2"><type><BOOL/></type></variable>
+            <variable name="FaultAck" address="%MX0.3"><type><BOOL/></type></variable>
+            <variable name="AutoMode" address="%MX0.4"><type><BOOL/></type></variable>
+            <variable name="ManualMode" address="%MX0.5"><type><BOOL/></type></variable>
+            <variable name="ManualConveyorJog" address="%MX0.6"><type><BOOL/></type></variable>
+            <variable name="ManualClampExtend" address="%MX0.7"><type><BOOL/></type></variable>
+            <variable name="ManualClampRetract" address="%MX1.0"><type><BOOL/></type></variable>
+            <variable name="ManualProcess" address="%MX1.1"><type><BOOL/></type></variable>
+            <variable name="ManualReject" address="%MX1.2"><type><BOOL/></type></variable>
             <variable name="RunLatch"><type><BOOL/></type></variable>
             <variable name="MachinePermissive"><type><BOOL/></type></variable>
             <variable name="FaultLatched"><type><BOOL/></type></variable>
@@ -81,9 +81,9 @@
             <variable name="T_ExitDone"><type><BOOL/></type></variable>
             <variable name="T_RejectDone"><type><BOOL/></type></variable>
             <variable name="T_ClampOpenDone"><type><BOOL/></type></variable>
-            <variable name="ActiveFaultCode"><type><INT/></type></variable>
-            <variable name="ActiveFaultSeverity"><type><INT/></type></variable>
-            <variable name="SequenceState"><type><INT/></type></variable>
+            <variable name="ActiveFaultCode" address="%QW10"><type><INT/></type></variable>
+            <variable name="ActiveFaultSeverity" address="%QW11"><type><INT/></type></variable>
+            <variable name="SequenceState" address="%QW12"><type><INT/></type></variable>
             <variable name="T_Index"><type><derived name="TON"/></type></variable>
             <variable name="T_ClampClose"><type><derived name="TON"/></type></variable>
             <variable name="T_Process"><type><derived name="TON"/></type></variable>
@@ -432,5 +432,4 @@
     </configurations>
   </instances>
 </project>
-
 

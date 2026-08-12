@@ -11,7 +11,7 @@ This project is prepared for OpenPLC Runtime as the virtual PLC controller.
 
 ## Load the PLC Program
 
-1. Import or recreate the logic from `plc/automation_cell.st`.
+1. Import `plc/automation_cell.xml` in OpenPLC Editor using `File -> Import PLCOpen XML`.
 2. Use the tag table in `plc/io_tags.csv`.
 3. Use the Modbus map in `plc/modbus_map.csv`.
 4. Compile the PLC program.
@@ -27,4 +27,30 @@ OpenPLC Runtime <-> Modbus TCP <-> C++ Digital Plant <-> Streamlit HMI
 
 Human-readable Modbus addresses in the documentation are 1-based. Internal offsets in most Modbus client libraries are 0-based. The CSV map includes both values.
 
-Live OpenPLC runtime validation is still required before experiment freeze.
+Use OpenPLC Runtime v4 with Modbus TCP enabled on:
+
+```text
+host: 127.0.0.1
+port: 5020
+unit id: 1
+```
+
+EtherCAT is not used. Modbus TCP is the selected industrial protocol for this experiment.
+
+## Health Check
+
+After compiling/uploading the PLC program, run:
+
+```bash
+cell_simulator --mode plc --health-check --plc-host 127.0.0.1 --plc-port 5020
+```
+
+Expected checks:
+
+- TCP connection
+- PLC output coil read
+- plant sensor memory coil read/write
+- HMI command memory coil read/write
+- status register read
+
+Live fault validation requires the PLC runtime to be running the XML with located variables from `plc/automation_cell.xml`.
