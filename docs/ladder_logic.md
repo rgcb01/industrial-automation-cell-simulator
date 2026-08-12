@@ -2,26 +2,46 @@
 
 The importable PLC controller is stored in `plc/automation_cell.xml` as PLCOpen XML Ladder Diagram. `plc/automation_cell.st` remains as a Structured Text reference implementation, but the live OpenPLC validation path uses the XML Ladder project.
 
+## Stabilized PLC Scan Architecture
+
+The Ladder program is organized so derived values have one clear write authority:
+
+1. Plant and HMI inputs are read from located Modbus-backed variables.
+2. Individual fault bits `F001` through `F011` latch from PLC-detected conditions.
+3. `FaultLatched` is derived combinationally from the individual fault bits.
+4. `MachinePermissive` is derived from safety and fault state.
+5. `RunLatch` is the master run memory.
+6. Step bits implement the automatic sequence.
+7. Auto and manual requests are converted into intermediate commands.
+8. Final commands arbitrate auto/manual requests.
+9. Physical outputs and diagnostic status registers are written once.
+
+This avoids a second independent fault memory and prevents scan-order overwrites of derived status.
+
 ## Network 1 - Master Control
 
 Implements the run latch using Start, Stop, AutoMode and the machine permissive.
 
 ## Network 2 - Safety Permissives
 
-Combines EStopOK, GuardClosed, RejectBinFull and FaultLatched into MachinePermissive.
+`MachinePermissive` is combinational:
+
+`EStopOK AND GuardClosed AND NOT RejectBinFull AND NOT FaultLatched`
+
+It has one normal Ladder writer and no set/reset memory.
 
 ## Networks 3-8 - Automatic Sequence
 
 Uses step bits for Waiting, Indexing, Clamping, Processing, Inspecting, Accepting, Rejecting and Releasing.
 
-`SequenceState` is written to `%QW12` for diagnostics:
+`SequenceState` is written to `%QW12` through one deterministic priority encoder:
 
 - `0` = IDLE
 - `10` = WAITING_FOR_PART
 - `20` = INDEXING
-- `30` = CLAMPING
-- `40` = PROCESSING
-- `50` = INSPECTING
+- `40` = CLAMPING
+- `50` = PROCESSING
+- `60` = INSPECTING
 - `70` = ACCEPTING
 - `80` = REJECTING
 - `90` = RELEASING
@@ -32,9 +52,35 @@ Uses step bits for Waiting, Indexing, Clamping, Processing, Inspecting, Acceptin
 
 Faults are detected from sensor feedback, timeouts and permissives. The plant injects physical or sensor faults; the PLC detects them.
 
-## Network 10 - Alarm Latching / Reset
+## Network 10 - Fault Architecture
 
-Faults latch until acknowledged and reset. E-stop does not auto-resume after release.
+The only stored fault states are `F001` through `F011`.
+
+`FaultLatched` is derived as:
+
+`F001 OR F002 OR F003 OR F004 OR F005 OR F006 OR F007 OR F008 OR F009 OR F010 OR F011`
+
+Individual fault reset requires:
+
+`FaultAcknowledged AND ResetCommand AND EStopOK AND GuardClosed AND fault-specific-cleared-condition`
+
+Timeout faults do not require transient completion sensors to be true during reset. For example, `F004 Clamp Close Timeout` clears from a healthy idle state using `ClampOpen AND NOT STEP_CLAMPING`.
+
+`ActiveFaultCode` is written by one priority encoder:
+
+- `1` = F001 Emergency Stop Active
+- `2` = F002 Safety Guard Open
+- `3` = F003 Part Index Timeout
+- `4` = F004 Clamp Close Timeout
+- `5` = F005 Clamp Open Timeout
+- `6` = F006 Process Timeout
+- `7` = F007 Inspection Timeout
+- `8` = F008 Part Exit Timeout
+- `9` = F009 Sensor Conflict
+- `10` = F010 Reject Bin Full
+- `11` = F011 Part Jam
+
+`ActiveFaultSeverity` is also derived, with F001 reported as emergency severity.
 
 ## Network 11 - Manual Mode
 
@@ -42,8 +88,22 @@ Manual commands are still evaluated through PLC interlocks. The HMI command is o
 
 ## Network 12 - Stack Light
 
-Green indicates auto running and healthy. Yellow indicates stopped/manual. Red indicates fault or E-stop.
+Stack lights are derived, not latched:
 
-## Networks 15-18 - Diagnostics and Reset Polish
+- Green: `RunLatch AND NOT FaultLatched`
+- Yellow: `NOT RunLatch AND NOT FaultLatched`
+- Red: `FaultLatched`
 
-Additional Ladder rungs reset individual latched fault bits only through `FaultAck` + `ResetCommand` and only when the relevant unsafe condition is healthy. The PLC exposes `RunLatch`, `MachinePermissive`, `FaultLatched` and `FaultAcknowledged` as located diagnostic coils. `ActiveFaultCode` uses deterministic priority with `F001 Emergency Stop Active` as highest priority.
+## Auto / Manual Arbitration
+
+Auto and manual command networks never write physical outputs directly. They write intermediate commands such as `AutoConveyorCmd` and `ManualConveyorCmd`.
+
+Final commands are combinational arbitration points. Example:
+
+`FinalConveyorCmd := AutoConveyorCmd OR ManualConveyorCmd`
+
+Each physical output has one normal writer fed by its final command.
+
+## Modbus Ownership Boundaries
+
+The C++ plant owns simulated sensors and physical behavior. The PLC owns control decisions, sequencing, timers, interlocks, fault latching and output commands. The HMI writes requests only; it does not directly command actuators.

@@ -164,15 +164,13 @@ def block_gate_contacts(root, block):
     return contacts_upstream_of(root, connection.attrib["refLocalId"])
 
 
-def test_machine_permissive_has_one_authoritative_set_rung_and_expected_reset_rungs():
+def test_machine_permissive_has_one_authoritative_combinational_writer():
     root = parse_xml()
     coils = coil_variables(root, "MachinePermissive")
-    set_coils = [coil for coil in coils if coil.attrib.get("storage") == "set"]
-    reset_coils = [coil for coil in coils if coil.attrib.get("storage") == "reset"]
-    assert len(set_coils) == 1
-    assert len(reset_coils) == 4
+    assert len(coils) == 1
+    assert coils[0].attrib.get("storage") == "none"
 
-    position = set_coils[0].find("p:position", NS)
+    position = coils[0].find("p:position", NS)
     contacts = set(contacts_on_same_y(root, position.attrib["y"]))
     assert contacts == {
         ("EStopOK", False),
@@ -201,26 +199,22 @@ def test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets():
     assert {("GuardClosed", True)} in reset_contact_sets
 
 
-def test_red_stack_light_has_fault_set_and_healthy_reset():
+def test_stack_lights_are_derived_with_single_normal_writers():
     root = parse_xml()
-    physical_writers = coil_variables(root, "RedStackLight")
-    assert len(physical_writers) == 1
-    assert physical_writers[0].attrib.get("storage") == "none"
-
-    red_cmd_set = [coil for coil in coil_variables(root, "AutoRedLightCmd") if coil.attrib.get("storage") == "none"]
-    red_cmd_reset = [coil for coil in coil_variables(root, "AutoRedLightCmd") if coil.attrib.get("storage") == "reset"]
-    assert len(red_cmd_set) == 1
-    assert len(red_cmd_reset) == 1
-
-    set_position = red_cmd_set[0].find("p:position", NS)
-    assert set(contacts_on_same_y(root, set_position.attrib["y"])) == {("FaultLatched", False)}
-
-    reset_position = red_cmd_reset[0].find("p:position", NS)
-    assert set(contacts_on_same_y(root, reset_position.attrib["y"])) == {
-        ("FaultLatched", True),
-        ("EStopOK", False),
-        ("GuardClosed", False),
+    expected = {
+        "AutoGreenLightCmd": {("RunLatch", False), ("FaultLatched", True)},
+        "AutoYellowLightCmd": {("RunLatch", True), ("FaultLatched", True)},
+        "FinalRedLightCmd": {("FaultLatched", False)},
     }
+    for tag, expected_contacts in expected.items():
+        writers = normal_coils(root, tag)
+        assert len(writers) == 1
+        assert not [coil for coil in coil_variables(root, tag) if coil.attrib.get("storage") in {"set", "reset"}]
+        assert expected_contacts <= contacts_for_coil(root, writers[0])
+
+    for output in ("GreenStackLight", "YellowStackLight", "RedStackLight"):
+        physical_writers = normal_coils(root, output)
+        assert len(physical_writers) == 1
 
 
 def test_no_duplicate_located_addresses():
@@ -228,6 +222,22 @@ def test_no_duplicate_located_addresses():
     global_vars = variables(root.find(".//p:configuration/p:globalVars", NS))
     addresses = [address for address in global_vars.values() if address]
     assert len(addresses) == len(set(addresses))
+
+
+def test_ld_local_ids_are_unique():
+    root = parse_xml()
+    local_ids = [element.attrib["localId"] for element in root.findall(".//*[@localId]")]
+    assert len(local_ids) == len(set(local_ids))
+
+
+def test_located_variables_are_not_declared_as_pou_inputs_or_outputs():
+    root = parse_xml()
+    for section_name in ("inputVars", "outputVars"):
+        section = root.find(f".//p:pou[@name='AutomationCell']/p:interface/p:{section_name}", NS)
+        if section is None:
+            continue
+        for variable in section.findall("p:variable", NS):
+            assert not variable.attrib.get("address")
 
 
 def test_sequence_state_and_fault_registers_are_written():
@@ -275,24 +285,17 @@ def test_intermediate_commands_have_one_authoritative_normal_writer():
 def test_final_commands_are_arbitrated_before_physical_outputs():
     root = parse_xml()
     for command in FINAL_COMMANDS:
-        assert not normal_coils(root, command), command
-        reset_writers = [coil for coil in coil_variables(root, command) if coil.attrib.get("storage") == "reset"]
-        set_writers = [coil for coil in coil_variables(root, command) if coil.attrib.get("storage") == "set"]
-        assert len(reset_writers) == 1, command
-        assert set_writers, command
+        assert len(normal_coils(root, command)) == 1, command
+        assert not [coil for coil in coil_variables(root, command) if coil.attrib.get("storage") in {"set", "reset"}]
 
 
 def test_step_indexing_can_energize_conveyor_motor():
     root = parse_xml()
     auto_conveyor = normal_coils(root, "AutoConveyorCmd")[0]
-    final_set = [coil for coil in coil_variables(root, "FinalConveyorCmd") if coil.attrib.get("storage") == "set"]
+    final_writer = normal_coils(root, "FinalConveyorCmd")[0]
     physical = normal_coils(root, "ConveyorMotor")[0]
 
-    assert any(
-        ("AutoConveyorCmd", False)
-        in contacts_upstream_of(root, coil.find("./p:connectionPointIn/p:connection", NS).attrib["refLocalId"])
-        for coil in final_set
-    )
+    assert ("AutoConveyorCmd", False) in contacts_for_coil(root, final_writer)
     assert ("FinalConveyorCmd", False) in contacts_upstream_of(
         root,
         physical.find("./p:connectionPointIn/p:connection", NS).attrib["refLocalId"],
@@ -422,7 +425,7 @@ def test_active_fault_code_priority_chain_and_expected_codes():
         assert {(gate, False)} <= block_gate_contacts(root, block)
 
 
-def test_fault_latched_can_only_be_set_from_reported_fault_bits():
+def test_fault_latched_is_combinational_aggregate_of_reported_fault_bits():
     root = parse_xml()
     reported_fault_bits = {
         "F001_EStopActive",
@@ -437,12 +440,19 @@ def test_fault_latched_can_only_be_set_from_reported_fault_bits():
         "F010_RejectBinFull",
         "F011_PartJam",
     }
-    set_coils = [coil for coil in coil_variables(root, "FaultLatched") if coil.attrib.get("storage") == "set"]
-    assert set_coils
-    for coil in set_coils:
-        connection = coil.find("./p:connectionPointIn/p:connection", NS)
-        contacts = {name for name, _ in contacts_upstream_of(root, connection.attrib["refLocalId"])}
-        assert contacts & reported_fault_bits
+    writers = normal_coils(root, "FaultLatched")
+    assert len(writers) == 1
+    assert not [coil for coil in coil_variables(root, "FaultLatched") if coil.attrib.get("storage") in {"set", "reset"}]
+    input_refs = {
+        connection.attrib["refLocalId"]
+        for connection in writers[0].findall("./p:connectionPointIn/p:connection", NS)
+    }
+    actual_fault_contacts = set()
+    for ref in input_refs:
+        contact = root.find(f".//p:contact[@localId='{ref}']", NS)
+        variable = contact.find("p:variable", NS)
+        actual_fault_contacts.add((variable.text, contact.attrib.get("negated") == "true"))
+    assert actual_fault_contacts == {(fault, False) for fault in reported_fault_bits}
 
 
 def test_active_fault_severity_priority():
@@ -526,37 +536,11 @@ def test_healthy_idle_can_reset_recoverable_historical_faults():
         assert any(rung_is_true(contacts_for_coil(root, coil), healthy_idle) for coil in reset_coils(root, fault)), fault
 
 
-def test_fault_latched_reset_requires_all_individual_faults_clear():
+def test_fault_latched_has_no_independent_memory():
     root = parse_xml()
-    reset = reset_coils(root, "FaultLatched")[0]
-    contacts = contacts_for_coil(root, reset)
-    fault_bits = {
-        "F001_EStopActive",
-        "F002_GuardOpen",
-        "F003_IndexTimeout",
-        "F004_ClampCloseTimeout",
-        "F005_ClampOpenTimeout",
-        "F006_ProcessTimeout",
-        "F007_InspectionTimeout",
-        "F008_ExitTimeout",
-        "F009_SensorConflict",
-        "F010_RejectBinFull",
-        "F011_PartJam",
-    }
-    for fault in fault_bits:
-        assert (fault, True) in contacts
-
-    healthy_reset = {
-        "ResetCommand": True,
-        "FaultAcknowledged": True,
-        "EStopOK": True,
-        "GuardClosed": True,
-        **{fault: False for fault in fault_bits},
-    }
-    assert rung_is_true(contacts, healthy_reset)
-    blocked_reset = dict(healthy_reset)
-    blocked_reset["F004_ClampCloseTimeout"] = True
-    assert not rung_is_true(contacts, blocked_reset)
+    assert len(normal_coils(root, "FaultLatched")) == 1
+    assert reset_coils(root, "FaultLatched") == []
+    assert [coil for coil in coil_variables(root, "FaultLatched") if coil.attrib.get("storage") == "set"] == []
 
 
 def test_move_blocks_have_openplc_generated_temporaries_declared():
@@ -627,10 +611,12 @@ def test_csv_maps_match_xml_locations():
 if __name__ == "__main__":
     tests = [
         test_diagnostic_variables_are_located_globals_and_external,
-        test_machine_permissive_has_one_authoritative_set_rung_and_expected_reset_rungs,
+        test_machine_permissive_has_one_authoritative_combinational_writer,
         test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets,
-        test_red_stack_light_has_fault_set_and_healthy_reset,
+        test_stack_lights_are_derived_with_single_normal_writers,
         test_no_duplicate_located_addresses,
+        test_ld_local_ids_are_unique,
+        test_located_variables_are_not_declared_as_pou_inputs_or_outputs,
         test_sequence_state_and_fault_registers_are_written,
         test_each_physical_output_has_exactly_one_normal_writer,
         test_intermediate_commands_have_one_authoritative_normal_writer,
@@ -642,12 +628,12 @@ if __name__ == "__main__":
         test_sequence_state_has_deterministic_state_writers_only,
         test_fault_status_registers_have_single_priority_writers,
         test_active_fault_code_priority_chain_and_expected_codes,
-        test_fault_latched_can_only_be_set_from_reported_fault_bits,
+        test_fault_latched_is_combinational_aggregate_of_reported_fault_bits,
         test_active_fault_severity_priority,
         test_fault_resets_do_not_require_transient_success_sensors,
         test_recoverable_fault_reset_semantics_match_idle_recovery,
         test_healthy_idle_can_reset_recoverable_historical_faults,
-        test_fault_latched_reset_requires_all_individual_faults_clear,
+        test_fault_latched_has_no_independent_memory,
         test_move_blocks_have_openplc_generated_temporaries_declared,
         test_sel_blocks_have_openplc_generated_temporaries_declared,
         test_ld_connections_reference_existing_local_ids,
