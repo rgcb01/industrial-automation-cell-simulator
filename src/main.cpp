@@ -6,27 +6,13 @@
 #include <string>
 #include <thread>
 
+#include "cli/CliOptions.h"
 #include "plant/DigitalPlant.h"
 #include "plc/ModbusClient.h"
 #include "plc/PlcIoMap.h"
 #include "simulation/CellSimulator.h"
 
 using namespace cell;
-
-struct CliOptions {
-    std::string mode = "standalone";
-    std::string scenario = "normal";
-    std::string fault = "none";
-    std::string plc_host = "127.0.0.1";
-    int plc_port = 5020;
-    int modbus_unit = 1;
-    int poll_ms = 20;
-    int parts = 1;
-    unsigned seed = 42;
-    double speed = 20.0;
-    bool help = false;
-    bool health_check = false;
-};
 
 void printHelp() {
     std::cout << "Usage:\n"
@@ -44,26 +30,6 @@ void printHelp() {
               << "  --parts N\n"
               << "  --seed N\n"
               << "  --speed N\n";
-}
-
-CliOptions parseArgs(int argc, char** argv) {
-    CliOptions options;
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--help" || arg == "-h") options.help = true;
-        else if (arg == "--health-check") options.health_check = true;
-        else if (arg == "--mode" && i + 1 < argc) options.mode = argv[++i];
-        else if (arg == "--scenario" && i + 1 < argc) options.scenario = argv[++i];
-        else if (arg == "--fault" && i + 1 < argc) options.fault = argv[++i];
-        else if (arg == "--plc-host" && i + 1 < argc) options.plc_host = argv[++i];
-        else if (arg == "--plc-port" && i + 1 < argc) options.plc_port = std::stoi(argv[++i]);
-        else if (arg == "--modbus-unit" && i + 1 < argc) options.modbus_unit = std::stoi(argv[++i]);
-        else if (arg == "--poll-ms" && i + 1 < argc) options.poll_ms = std::stoi(argv[++i]);
-        else if (arg == "--parts" && i + 1 < argc) options.parts = std::stoi(argv[++i]);
-        else if (arg == "--seed" && i + 1 < argc) options.seed = static_cast<unsigned>(std::stoul(argv[++i]));
-        else if (arg == "--speed" && i + 1 < argc) options.speed = std::stod(argv[++i]);
-    }
-    return options;
 }
 
 FaultInjectionMode liveFaultFromString(const std::string& name) {
@@ -163,10 +129,17 @@ bool healthCheck(ModbusClient& plc, const CliOptions& options) {
     return connected && coils_ok && inputs_ok && command_readback_ok && plant_readback_ok;
 }
 
+bool livePreflight(ModbusClient& plc, const CliOptions& options) {
+    std::cout << "OpenPLC live preflight started\n";
+    bool ok = healthCheck(plc, options);
+    std::cout << "OpenPLC live preflight: " << (ok ? "PASS" : "FAIL") << '\n';
+    return ok;
+}
+
 int runLivePlc(const CliOptions& options) {
     ModbusClient plc(options.plc_host, options.plc_port, static_cast<uint8_t>(options.modbus_unit));
     if (options.health_check) return healthCheck(plc, options) ? 0 : 1;
-    if (!healthCheck(plc, options)) return 1;
+    if (!livePreflight(plc, options)) return 1;
 
     MachineConfig config;
     config.defect_probability = 0.10;
@@ -182,15 +155,21 @@ int runLivePlc(const CliOptions& options) {
     std::filesystem::create_directories("logs");
     std::ofstream log("logs/plc_plant_events.csv");
     log << "timestamp,source,plc_sequence,event,part_id,tag,value,fault_code,round_trip_ms\n";
+    std::cout << "PLC live mode started\n";
+    std::cout << "Target parts: " << options.parts << '\n';
+    std::cout << "Fault injection: " << (options.fault == "none" ? options.scenario : options.fault) << '\n';
+    std::cout << std::flush;
 
     const double dt_s = options.poll_ms / 1000.0;
     const int max_polls = static_cast<int>((options.parts * 20.0 + 60.0) / dt_s);
     PlantSnapshot last_snapshot;
     PlcOutputs last_outputs;
     int last_fault_code = -1;
+    bool start_command_active = true;
+    bool plc_sequence_started = false;
     for (int poll = 0; poll < max_polls; ++poll) {
+        commands.start = start_command_active;
         plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));
-        commands.start = false;
 
         std::vector<bool> coil_values;
         if (!plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, coil_values)) {
@@ -208,8 +187,15 @@ int runLivePlc(const CliOptions& options) {
         if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
             status = unpackStatusRegisters(regs, status);
         }
+        if (status.sequence_state != PlcSequenceState::Idle || poll >= 25) {
+            start_command_active = false;
+        }
 
         auto snap = plant.snapshot();
+        plc_sequence_started = plc_sequence_started || status.sequence_state != PlcSequenceState::Idle ||
+                               outputs.conveyor_motor || outputs.clamp_extend || outputs.clamp_retract ||
+                               outputs.process_start || outputs.inspection_trigger || outputs.reject_actuator ||
+                               snap.total_parts > 0;
         bool output_changed = outputs.conveyor_motor != last_outputs.conveyor_motor ||
                               outputs.clamp_extend != last_outputs.clamp_extend ||
                               outputs.clamp_retract != last_outputs.clamp_retract ||
@@ -222,12 +208,33 @@ int runLivePlc(const CliOptions& options) {
             double rt = plc.timing().round_trip_ms.empty() ? 0.0 : plc.timing().round_trip_ms.back();
             log << snap.time_s << ",PLANT," << toString(status.sequence_state) << ",poll transition,,part_position,"
                 << snap.part_position << ',' << status.active_fault_code << ',' << rt << '\n';
+            if (plant_changed && snap.part_loaded) std::cout << "PART loaded into digital plant\n";
+            if (output_changed) {
+                std::cout << "PLC outputs changed: ConveyorMotor=" << outputs.conveyor_motor
+                          << " ClampExtend=" << outputs.clamp_extend
+                          << " ClampRetract=" << outputs.clamp_retract
+                          << " ProcessStart=" << outputs.process_start
+                          << " InspectionTrigger=" << outputs.inspection_trigger
+                          << " RejectActuator=" << outputs.reject_actuator << '\n';
+            }
+            if (plant_changed && snap.total_parts > last_snapshot.total_parts) {
+                std::cout << "Cycle complete in digital plant. Total parts=" << snap.total_parts << '\n';
+            }
+            if (fault_changed && status.active_fault_code != 0) {
+                std::cout << "PLC fault detected. ActiveFaultCode=" << status.active_fault_code << '\n';
+            }
+            std::cout << std::flush;
         }
         last_snapshot = snap;
         last_outputs = outputs;
         last_fault_code = status.active_fault_code;
         if (snap.total_parts >= options.parts) break;
         if (status.active_fault_code != 0) break;
+        if (!plc_sequence_started && snap.time_s >= 5.0) {
+            std::cout << "PLC live mode did not start: no sequence or output transition observed after "
+                      << snap.time_s << " s\n";
+            break;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(options.poll_ms));
     }
 
@@ -253,11 +260,16 @@ int runLivePlc(const CliOptions& options) {
 }
 
 int main(int argc, char** argv) {
-    CliOptions options = parseArgs(argc, argv);
-    if (options.help) {
-        printHelp();
-        return 0;
+    CliOptions options = parseCliArgs(argc, argv);
+    switch (executionPath(options)) {
+        case CliExecutionPath::HelpOnly:
+            printHelp();
+            return 0;
+        case CliExecutionPath::PlcHealthCheckOnly:
+        case CliExecutionPath::PlcLiveSimulation:
+            return runLivePlc(options);
+        case CliExecutionPath::StandaloneSimulation:
+            return runStandalone(options);
     }
-    if (options.mode == "plc") return runLivePlc(options);
-    return runStandalone(options);
+    return 1;
 }

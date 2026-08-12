@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "cli/CliOptions.h"
 #include "control/CellController.h"
 #include "control/Interlocks.h"
 #include "faults/FaultManager.h"
@@ -44,8 +45,37 @@ MachineConfig fastConfig() {
     return cfg;
 }
 
+CliOptions parseTestArgs(const std::vector<const char*>& args) {
+    return parseCliArgs(static_cast<int>(args.size()), const_cast<char**>(args.data()));
+}
+
 int main() {
     std::vector<TestCase> tests;
+
+    tests.push_back({"cli help exits before simulation dispatch", [] {
+        auto options = parseTestArgs({"cell_simulator", "--help"});
+        REQUIRE_EQ(executionPath(options), CliExecutionPath::HelpOnly);
+    }});
+
+    tests.push_back({"cli plc health-check uses health-only dispatch", [] {
+        auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--health-check", "--plc-host", "127.0.0.1"});
+        REQUIRE_TRUE(options.health_check);
+        REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcHealthCheckOnly);
+    }});
+
+    tests.push_back({"cli plc parts enters live plant dispatch", [] {
+        auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--parts", "1", "--seed", "42"});
+        REQUIRE_FALSE(options.health_check);
+        REQUIRE_EQ(options.parts, 1);
+        REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcLiveSimulation);
+    }});
+
+    tests.push_back({"cli plc fault still enters live plant dispatch", [] {
+        auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--parts", "1", "--fault", "clamp-sensor-off"});
+        REQUIRE_FALSE(options.health_check);
+        REQUIRE_EQ(options.fault, std::string("clamp-sensor-off"));
+        REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcLiveSimulation);
+    }});
 
     tests.push_back({"normal pass cycle completes", [] {
         CellSimulator sim(fastConfig(), 42);
