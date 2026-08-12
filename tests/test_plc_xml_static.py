@@ -8,6 +8,17 @@ XML_PATH = ROOT / "plc" / "automation_cell.xml"
 IO_TAGS_PATH = ROOT / "plc" / "io_tags.csv"
 MODBUS_MAP_PATH = ROOT / "plc" / "modbus_map.csv"
 NS = {"p": "http://www.plcopen.org/xml/tc6_0201"}
+PHYSICAL_OUTPUTS = {
+    "ConveyorMotor",
+    "ClampExtend",
+    "ClampRetract",
+    "ProcessStart",
+    "InspectionTrigger",
+    "RejectActuator",
+    "GreenStackLight",
+    "YellowStackLight",
+    "RedStackLight",
+}
 
 
 def parse_xml():
@@ -96,15 +107,19 @@ def test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets():
 
 def test_red_stack_light_has_fault_set_and_healthy_reset():
     root = parse_xml()
-    set_coils = [coil for coil in coil_variables(root, "RedStackLight") if coil.attrib.get("storage") == "set"]
-    reset_coils = [coil for coil in coil_variables(root, "RedStackLight") if coil.attrib.get("storage") == "reset"]
-    assert len(set_coils) == 1
-    assert len(reset_coils) == 1
+    physical_writers = coil_variables(root, "RedStackLight")
+    assert len(physical_writers) == 1
+    assert physical_writers[0].attrib.get("storage") == "none"
 
-    set_position = set_coils[0].find("p:position", NS)
+    red_cmd_set = [coil for coil in coil_variables(root, "AutoRedLightCmd") if coil.attrib.get("storage") == "none"]
+    red_cmd_reset = [coil for coil in coil_variables(root, "AutoRedLightCmd") if coil.attrib.get("storage") == "reset"]
+    assert len(red_cmd_set) == 1
+    assert len(red_cmd_reset) == 1
+
+    set_position = red_cmd_set[0].find("p:position", NS)
     assert set(contacts_on_same_y(root, set_position.attrib["y"])) == {("FaultLatched", False)}
 
-    reset_position = reset_coils[0].find("p:position", NS)
+    reset_position = red_cmd_reset[0].find("p:position", NS)
     assert set(contacts_on_same_y(root, reset_position.attrib["y"])) == {
         ("FaultLatched", True),
         ("EStopOK", False),
@@ -125,6 +140,88 @@ def test_sequence_state_and_fault_registers_are_written():
     assert "SequenceState" in expressions
     assert "ActiveFaultCode" in expressions
     assert "ActiveFaultSeverity" in expressions
+
+
+def test_each_physical_output_has_exactly_one_normal_writer():
+    root = parse_xml()
+    for output in PHYSICAL_OUTPUTS:
+        coils = coil_variables(root, output)
+        normal_writers = [coil for coil in coils if coil.attrib.get("storage") == "none"]
+        assert len(normal_writers) == 1, output
+        assert len(coils) == 1, output
+
+
+def test_timeout_fault_rungs_include_step_timer_and_missing_feedback():
+    root = parse_xml()
+    expected = {
+        "F003_IndexTimeout": {"STEP_INDEXING", "T_IndexDone", "StationSensor"},
+        "F004_ClampCloseTimeout": {"STEP_CLAMPING", "T_ClampCloseDone", "ClampClosed"},
+        "F005_ClampOpenTimeout": {"STEP_RELEASING", "T_ClampOpenDone", "ClampOpen"},
+        "F006_ProcessTimeout": {"STEP_PROCESSING", "T_ProcessDone", "ProcessComplete"},
+        "F007_InspectionTimeout": {"STEP_INSPECTING", "T_InspectionDone", "InspectionComplete"},
+        "F008_ExitTimeout": {"STEP_RELEASING", "T_ExitDone", "ExitSensor"},
+    }
+    for fault, contacts in expected.items():
+        set_coils = [coil for coil in coil_variables(root, fault) if coil.attrib.get("storage") == "set"]
+        assert set_coils, fault
+        found = False
+        for coil in set_coils:
+            position = coil.find("p:position", NS)
+            rung_contacts = {name for name, _ in contacts_on_same_y(root, position.attrib["y"])}
+            if contacts <= rung_contacts:
+                found = True
+        assert found, fault
+
+
+def test_ton_inputs_are_driven_by_sequence_steps():
+    root = parse_xml()
+    expected = {
+        "T_Index": "STEP_INDEXING",
+        "T_ClampClose": "STEP_CLAMPING",
+        "T_Process": "STEP_PROCESSING",
+        "T_Inspection": "STEP_INSPECTING",
+        "T_Reject": "STEP_REJECTING",
+        "T_Exit": "STEP_RELEASING",
+        "T_ClampOpen": "STEP_RELEASING",
+    }
+    contacts_by_id = {}
+    for contact in root.findall(".//p:contact", NS):
+        variable = contact.find("p:variable", NS)
+        if variable is not None:
+            contacts_by_id[contact.attrib["localId"]] = variable.text
+
+    for timer, expected_step in expected.items():
+        block = root.find(f".//p:block[@instanceName='{timer}']", NS)
+        assert block is not None, timer
+        input_var = block.find(".//p:variable[@formalParameter='IN']", NS)
+        connection = input_var.find(".//p:connection", NS)
+        assert contacts_by_id[connection.attrib["refLocalId"]] == expected_step
+
+
+def test_step_transitions_reset_previous_step():
+    root = parse_xml()
+    required_resets = {
+        "STEP_WAITING",
+        "STEP_INDEXING",
+        "STEP_CLAMPING",
+        "STEP_PROCESSING",
+        "STEP_INSPECTING",
+        "STEP_ACCEPTING",
+        "STEP_REJECTING",
+        "STEP_RELEASING",
+    }
+    for step in required_resets:
+        resets = [coil for coil in coil_variables(root, step) if coil.attrib.get("storage") == "reset"]
+        assert resets, step
+
+
+def test_sequence_state_has_deterministic_state_writers_only():
+    root = parse_xml()
+    writes = [expr for expr in root.findall(".//p:outVariable/p:expression", NS) if expr.text == "SequenceState"]
+    assert len(writes) == 11
+    for write in writes:
+        parent = next(element for element in root.iter() if write in list(element))
+        assert parent.attrib.get("negated") == "false"
 
 
 def test_move_blocks_have_openplc_generated_temporaries_declared():
@@ -179,6 +276,11 @@ if __name__ == "__main__":
         test_red_stack_light_has_fault_set_and_healthy_reset,
         test_no_duplicate_located_addresses,
         test_sequence_state_and_fault_registers_are_written,
+        test_each_physical_output_has_exactly_one_normal_writer,
+        test_timeout_fault_rungs_include_step_timer_and_missing_feedback,
+        test_ton_inputs_are_driven_by_sequence_steps,
+        test_step_transitions_reset_previous_step,
+        test_sequence_state_has_deterministic_state_writers_only,
         test_move_blocks_have_openplc_generated_temporaries_declared,
         test_each_set_fault_coil_has_reset_path,
         test_csv_maps_match_xml_locations,
