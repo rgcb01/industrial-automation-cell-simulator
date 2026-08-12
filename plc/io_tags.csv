@@ -19,6 +19,10 @@ ManualClampExtend,CONTROL,00024,%MX0.7,BOOL,Manual clamp extend
 ManualClampRetract,CONTROL,00025,%MX1.0,BOOL,Manual clamp retract
 ManualProcess,CONTROL,00026,%MX1.1,BOOL,Manual process command
 ManualReject,CONTROL,00027,%MX1.2,BOOL,Manual reject command
+RunLatch,DIAGNOSTIC,00028,%MX1.3,BOOL,PLC master run latch
+MachinePermissive,DIAGNOSTIC,00029,%MX1.4,BOOL,Healthy safety and fault permissive
+FaultLatched,DIAGNOSTIC,00030,%MX1.5,BOOL,PLC fault latch
+FaultAcknowledged,DIAGNOSTIC,00031,%MX1.6,BOOL,Fault acknowledgement latch
 EntrySensor,INPUT,00033,%MX2.0,BOOL,Part detected at infeed
 StationSensor,INPUT,00034,%MX2.1,BOOL,Part at process station
 ClampOpen,INPUT,00035,%MX2.2,BOOL,Clamp open feedback

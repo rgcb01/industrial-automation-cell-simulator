@@ -19,4 +19,19 @@ Located Modbus variables are declared as PLCOpen `globalVars` under the configur
 6. Compile the project.
 7. Deploy/run using OpenPLC Runtime.
 
+This XML change must be reimported and clean-built before live diagnostics can show the new located state bits:
+
+- `RunLatch` at `%MX1.3`
+- `MachinePermissive` at `%MX1.4`
+- `FaultLatched` at `%MX1.5`
+- `FaultAcknowledged` at `%MX1.6`
+
+After upload, run:
+
+```powershell
+.\build-cli-fix\cell_simulator.exe --mode plc --plc-diagnostics --plc-host 127.0.0.1 --plc-port 5020 --poll-ms 20
+```
+
+Healthy startup should show `MachinePermissive = 1`, `FaultLatched = 0`, `RunLatch = 0` before Start, then `RunLatch = 1` during Start and `SequenceState` transitioning away from `IDLE`.
+
 The final runtime validation still requires importing, compiling and running this PLCOpen XML project in OpenPLC. The C++ `plc_cell_simulator` executable is an offline integration harness that validates the same sequence, interlock and fault behavior without claiming a live OpenPLC scan.

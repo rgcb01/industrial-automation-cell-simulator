@@ -54,3 +54,17 @@ Expected checks:
 - status register read
 
 Live fault validation requires the PLC runtime to be running the XML with located variables from `plc/automation_cell.xml`.
+
+## Startup Diagnostics
+
+After any edit to `plc/automation_cell.xml`, reimport the PLCOpen XML in OpenPLC Editor, run a clean build/upload, and place the runtime in RUN. Then verify the start handshake:
+
+```bash
+cell_simulator --mode plc --plc-diagnostics --plc-host 127.0.0.1 --plc-port 5020 --poll-ms 20
+```
+
+Expected healthy startup:
+
+- before Start: `MachinePermissive = 1`, `FaultLatched = 0`, `RunLatch = 0`, `SequenceState = IDLE`, `ActiveFaultCode = 0`, `RedStackLight = 0`
+- during Start: `StartCommand = 1`, `MachinePermissive = 1`, `RunLatch = 1`
+- after Start: `SequenceState` leaves `IDLE`; with `EntrySensor` and `PartPresent` active, `ConveyorMotor` should energize during indexing

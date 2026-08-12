@@ -19,6 +19,10 @@ Coil,00024,23,%MX0.7,ManualClampExtend,HMIToPLC,BOOL,Manual clamp extend request
 Coil,00025,24,%MX1.0,ManualClampRetract,HMIToPLC,BOOL,Manual clamp retract request
 Coil,00026,25,%MX1.1,ManualProcess,HMIToPLC,BOOL,Manual process request
 Coil,00027,26,%MX1.2,ManualReject,HMIToPLC,BOOL,Manual reject request
+Coil,00028,27,%MX1.3,RunLatch,PLCToHMI,BOOL,PLC master run latch diagnostic
+Coil,00029,28,%MX1.4,MachinePermissive,PLCToHMI,BOOL,Healthy permissive diagnostic
+Coil,00030,29,%MX1.5,FaultLatched,PLCToHMI,BOOL,PLC fault latch diagnostic
+Coil,00031,30,%MX1.6,FaultAcknowledged,PLCToHMI,BOOL,Fault acknowledgement latch diagnostic
 Coil,00033,32,%MX2.0,EntrySensor,PlantToPLC,BOOL,Part detected at infeed
 Coil,00034,33,%MX2.1,StationSensor,PlantToPLC,BOOL,Part at process station
 Coil,00035,34,%MX2.2,ClampOpen,PlantToPLC,BOOL,Clamp open feedback

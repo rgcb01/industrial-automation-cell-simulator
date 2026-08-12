@@ -145,6 +145,7 @@ bool valueAt(const std::vector<bool>& values, size_t index) {
 void printHandshakeSnapshot(const std::string& label,
                             const std::vector<bool>& outputs,
                             const std::vector<bool>& commands,
+                            const std::vector<bool>& diagnostics,
                             const std::vector<bool>& plant_inputs,
                             const PlcStatus& status) {
     const bool start = valueAt(commands, 0);
@@ -173,6 +174,10 @@ void printHandshakeSnapshot(const std::string& label,
     std::cout << "EntrySensor: " << entry << '\n';
     std::cout << "PartPresent: " << part_present << '\n';
     std::cout << "Expected MachinePermissive from located inputs: " << expected_permissive << '\n';
+    std::cout << "RunLatch: " << valueAt(diagnostics, 0) << '\n';
+    std::cout << "MachinePermissive: " << valueAt(diagnostics, 1) << '\n';
+    std::cout << "FaultLatched: " << valueAt(diagnostics, 2) << '\n';
+    std::cout << "FaultAcknowledged: " << valueAt(diagnostics, 3) << '\n';
     std::cout << "ConveyorMotor: " << valueAt(outputs, 0) << '\n';
     std::cout << "GreenStackLight: " << valueAt(outputs, 6) << '\n';
     std::cout << "YellowStackLight: " << valueAt(outputs, 7) << '\n';
@@ -208,16 +213,17 @@ int runPlcDiagnostics(const CliOptions& options) {
     plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
-    std::vector<bool> outputs, command_readback, plant_readback;
+    std::vector<bool> outputs, command_readback, diagnostic_readback, plant_readback;
     std::vector<uint16_t> regs;
     PlcStatus status;
     plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, outputs);
     plc.readCoils(PlcIoOffsets::CommandBase, PlcIoOffsets::CommandCount, command_readback);
+    plc.readCoils(PlcIoOffsets::DiagnosticBase, PlcIoOffsets::DiagnosticCount, diagnostic_readback);
     plc.readCoils(PlcIoOffsets::PlantInputBase, PlcIoOffsets::PlantInputCount, plant_readback);
     if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
         status = unpackStatusRegisters(regs, status);
     }
-    printHandshakeSnapshot("before Start", outputs, command_readback, plant_readback, status);
+    printHandshakeSnapshot("before Start", outputs, command_readback, diagnostic_readback, plant_readback, status);
 
     commands.start = true;
     for (int i = 0; i < 10; ++i) {
@@ -227,12 +233,12 @@ int runPlcDiagnostics(const CliOptions& options) {
 
     plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, outputs);
     plc.readCoils(PlcIoOffsets::CommandBase, PlcIoOffsets::CommandCount, command_readback);
+    plc.readCoils(PlcIoOffsets::DiagnosticBase, PlcIoOffsets::DiagnosticCount, diagnostic_readback);
     plc.readCoils(PlcIoOffsets::PlantInputBase, PlcIoOffsets::PlantInputCount, plant_readback);
     if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
         status = unpackStatusRegisters(regs, status);
     }
-    printHandshakeSnapshot("during Start", outputs, command_readback, plant_readback, status);
-    std::cout << "\nNote: RunLatch and MachinePermissive are not externally observable in the current PLCOpen XML because they are POU-local variables.\n";
+    printHandshakeSnapshot("during Start", outputs, command_readback, diagnostic_readback, plant_readback, status);
 
     commands.start = false;
     plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));

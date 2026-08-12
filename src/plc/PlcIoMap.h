@@ -12,6 +12,8 @@ struct PlcIoOffsets {
     static constexpr int OutputCount = 9;
     static constexpr int CommandBase = 16;
     static constexpr int CommandCount = 11;
+    static constexpr int DiagnosticBase = 27;
+    static constexpr int DiagnosticCount = 4;
     static constexpr int PlantInputBase = 32;
     static constexpr int PlantInputCount = 13;
     static constexpr int StatusRegisterBase = 10;

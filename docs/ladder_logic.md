@@ -1,6 +1,6 @@
 # Ladder Logic Design
 
-The PLC source is stored in `plc/automation_cell.st`. It is written as OpenPLC-compatible IEC 61131-3 Structured Text and organized into ladder-style networks so the same logic can be recreated as Ladder Diagram in the OpenPLC editor.
+The importable PLC controller is stored in `plc/automation_cell.xml` as PLCOpen XML Ladder Diagram. `plc/automation_cell.st` remains as a Structured Text reference implementation, but the live OpenPLC validation path uses the XML Ladder project.
 
 ## Network 1 - Master Control
 
@@ -12,7 +12,21 @@ Combines EStopOK, GuardClosed, RejectBinFull and FaultLatched into MachinePermis
 
 ## Networks 3-8 - Automatic Sequence
 
-Uses `SequenceState` for Waiting, Indexing, Clamping, Processing, Inspecting, Releasing and Rejecting.
+Uses step bits for Waiting, Indexing, Clamping, Processing, Inspecting, Accepting, Rejecting and Releasing.
+
+`SequenceState` is written to `%QW12` for diagnostics:
+
+- `0` = IDLE
+- `10` = WAITING_FOR_PART
+- `20` = INDEXING
+- `30` = CLAMPING
+- `40` = PROCESSING
+- `50` = INSPECTING
+- `70` = ACCEPTING
+- `80` = REJECTING
+- `90` = RELEASING
+- `100` = FAULT
+- `110` = EMERGENCY_STOP
 
 ## Network 9 - Fault Detection
 
@@ -29,3 +43,7 @@ Manual commands are still evaluated through PLC interlocks. The HMI command is o
 ## Network 12 - Stack Light
 
 Green indicates auto running and healthy. Yellow indicates stopped/manual. Red indicates fault or E-stop.
+
+## Networks 15-18 - Diagnostics and Reset Polish
+
+Additional Ladder rungs reset individual latched fault bits only through `FaultAck` + `ResetCommand` and only when the relevant unsafe condition is healthy. The PLC exposes `RunLatch`, `MachinePermissive`, `FaultLatched` and `FaultAcknowledged` as located diagnostic coils. `ActiveFaultCode` uses deterministic priority with `F001 Emergency Stop Active` as highest priority.
