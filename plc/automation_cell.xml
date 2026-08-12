@@ -383,8 +383,7 @@
   <instances>
     <configurations>
       <configuration name="Config0">
-        <resource name="Res0">
-          <globalVars><variable name="EntrySensor" address="%MX2.0"><type><BOOL /></type></variable>
+        <globalVars><variable name="EntrySensor" address="%MX2.0"><type><BOOL /></type></variable>
             <variable name="StationSensor" address="%MX2.1"><type><BOOL /></type></variable>
             <variable name="ClampOpen" address="%MX2.2"><type><BOOL /></type></variable>
             <variable name="ClampClosed" address="%MX2.3"><type><BOOL /></type></variable>
@@ -420,7 +419,8 @@
             <variable name="ActiveFaultCode" address="%QW10"><type><INT /></type></variable>
             <variable name="ActiveFaultSeverity" address="%QW11"><type><INT /></type></variable>
             <variable name="SequenceState" address="%QW12"><type><INT /></type></variable>
-            </globalVars><task name="MainTask" priority="0" interval="T#50ms">
+            </globalVars><resource name="Res0">
+          <task name="MainTask" priority="0" interval="T#50ms">
             <pouInstance name="MainInstance" typeName="AutomationCell" />
           </task>
         </resource>
