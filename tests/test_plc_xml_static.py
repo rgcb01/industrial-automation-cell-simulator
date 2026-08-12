@@ -36,6 +36,82 @@ def test_diagnostic_variables_are_located_globals_and_external():
         assert tag not in local_vars
 
 
+def coil_variables(root, tag_name):
+    matches = []
+    for coil in root.findall(".//p:coil", NS):
+        variable = coil.find("p:variable", NS)
+        if variable is not None and variable.text == tag_name:
+            matches.append(coil)
+    return matches
+
+
+def contacts_on_same_y(root, y_position):
+    contacts = []
+    for contact in root.findall(".//p:contact", NS):
+        position = contact.find("p:position", NS)
+        variable = contact.find("p:variable", NS)
+        if position is None or variable is None:
+            continue
+        if position.attrib.get("y") == str(y_position):
+            contacts.append((variable.text, contact.attrib.get("negated") == "true"))
+    return contacts
+
+
+def test_machine_permissive_has_one_authoritative_set_rung_and_expected_reset_rungs():
+    root = parse_xml()
+    coils = coil_variables(root, "MachinePermissive")
+    set_coils = [coil for coil in coils if coil.attrib.get("storage") == "set"]
+    reset_coils = [coil for coil in coils if coil.attrib.get("storage") == "reset"]
+    assert len(set_coils) == 1
+    assert len(reset_coils) == 4
+
+    position = set_coils[0].find("p:position", NS)
+    contacts = set(contacts_on_same_y(root, position.attrib["y"]))
+    assert contacts == {
+        ("EStopOK", False),
+        ("GuardClosed", False),
+        ("RejectBinFull", True),
+        ("FaultLatched", True),
+    }
+
+
+def test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets():
+    root = parse_xml()
+    set_coils = [coil for coil in coil_variables(root, "RunLatch") if coil.attrib.get("storage") == "set"]
+    reset_coils = [coil for coil in coil_variables(root, "RunLatch") if coil.attrib.get("storage") == "reset"]
+    assert len(set_coils) == 1
+
+    position = set_coils[0].find("p:position", NS)
+    contacts = set(contacts_on_same_y(root, position.attrib["y"]))
+    assert ("StartCommand", False) in contacts
+    assert ("AutoMode", False) in contacts
+    assert ("MachinePermissive", False) in contacts
+
+    reset_contact_sets = [set(contacts_on_same_y(root, coil.find("p:position", NS).attrib["y"])) for coil in reset_coils]
+    assert {("StopCommand", False)} in reset_contact_sets
+    assert {("FaultLatched", False)} in reset_contact_sets
+    assert {("EStopOK", True)} in reset_contact_sets
+    assert {("GuardClosed", True)} in reset_contact_sets
+
+
+def test_red_stack_light_has_fault_set_and_healthy_reset():
+    root = parse_xml()
+    set_coils = [coil for coil in coil_variables(root, "RedStackLight") if coil.attrib.get("storage") == "set"]
+    reset_coils = [coil for coil in coil_variables(root, "RedStackLight") if coil.attrib.get("storage") == "reset"]
+    assert len(set_coils) == 1
+    assert len(reset_coils) == 1
+
+    set_position = set_coils[0].find("p:position", NS)
+    assert set(contacts_on_same_y(root, set_position.attrib["y"])) == {("FaultLatched", False)}
+
+    reset_position = reset_coils[0].find("p:position", NS)
+    assert set(contacts_on_same_y(root, reset_position.attrib["y"])) == {
+        ("FaultLatched", True),
+        ("EStopOK", False),
+        ("GuardClosed", False),
+    }
+
+
 def test_no_duplicate_located_addresses():
     root = parse_xml()
     global_vars = variables(root.find(".//p:configuration/p:globalVars", NS))
@@ -98,6 +174,9 @@ def test_csv_maps_match_xml_locations():
 if __name__ == "__main__":
     tests = [
         test_diagnostic_variables_are_located_globals_and_external,
+        test_machine_permissive_has_one_authoritative_set_rung_and_expected_reset_rungs,
+        test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets,
+        test_red_stack_light_has_fault_set_and_healthy_reset,
         test_no_duplicate_located_addresses,
         test_sequence_state_and_fault_registers_are_written,
         test_move_blocks_have_openplc_generated_temporaries_declared,
