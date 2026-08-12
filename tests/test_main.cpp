@@ -63,6 +63,12 @@ int main() {
         REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcHealthCheckOnly);
     }});
 
+    tests.push_back({"cli plc diagnostics uses diagnostics-only dispatch", [] {
+        auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--plc-diagnostics"});
+        REQUIRE_TRUE(options.plc_diagnostics);
+        REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcDiagnosticsOnly);
+    }});
+
     tests.push_back({"cli plc parts enters live plant dispatch", [] {
         auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--parts", "1", "--seed", "42"});
         REQUIRE_FALSE(options.health_check);

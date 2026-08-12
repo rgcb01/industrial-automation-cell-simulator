@@ -17,12 +17,14 @@ struct CliOptions {
     double speed = 20.0;
     bool help = false;
     bool health_check = false;
+    bool plc_diagnostics = false;
 };
 
 enum class CliExecutionPath {
     HelpOnly,
     StandaloneSimulation,
     PlcHealthCheckOnly,
+    PlcDiagnosticsOnly,
     PlcLiveSimulation
 };
 

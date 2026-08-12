@@ -8,6 +8,7 @@ CliOptions parseCliArgs(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "--help" || arg == "-h") options.help = true;
         else if (arg == "--health-check") options.health_check = true;
+        else if (arg == "--plc-diagnostics") options.plc_diagnostics = true;
         else if (arg == "--mode" && i + 1 < argc) options.mode = argv[++i];
         else if (arg == "--scenario" && i + 1 < argc) options.scenario = argv[++i];
         else if (arg == "--fault" && i + 1 < argc) options.fault = argv[++i];
@@ -25,6 +26,7 @@ CliOptions parseCliArgs(int argc, char** argv) {
 CliExecutionPath executionPath(const CliOptions& options) {
     if (options.help) return CliExecutionPath::HelpOnly;
     if (options.mode == "plc" && options.health_check) return CliExecutionPath::PlcHealthCheckOnly;
+    if (options.mode == "plc" && options.plc_diagnostics) return CliExecutionPath::PlcDiagnosticsOnly;
     if (options.mode == "plc") return CliExecutionPath::PlcLiveSimulation;
     return CliExecutionPath::StandaloneSimulation;
 }

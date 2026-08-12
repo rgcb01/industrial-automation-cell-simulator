@@ -19,6 +19,7 @@ void printHelp() {
               << "  cell_simulator --mode standalone --scenario normal --parts 1 --seed 42\n"
               << "  cell_simulator --mode plc --plc-host 127.0.0.1 --plc-port 5020 --parts 1 --seed 42\n"
               << "  cell_simulator --mode plc --health-check --plc-host 127.0.0.1 --plc-port 5020\n\n"
+              << "  cell_simulator --mode plc --plc-diagnostics --plc-host 127.0.0.1 --plc-port 5020\n\n"
               << "Options:\n"
               << "  --mode standalone|plc\n"
               << "  --scenario normal|reject|clamp-fault|process-timeout|jam|sensor-conflict|estop|reject-bin-full\n"
@@ -26,6 +27,7 @@ void printHelp() {
               << "  --plc-host HOST\n"
               << "  --plc-port PORT\n"
               << "  --modbus-unit ID\n"
+              << "  --plc-diagnostics\n"
               << "  --poll-ms MS\n"
               << "  --parts N\n"
               << "  --seed N\n"
@@ -134,6 +136,107 @@ bool livePreflight(ModbusClient& plc, const CliOptions& options) {
     bool ok = healthCheck(plc, options);
     std::cout << "OpenPLC live preflight: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok;
+}
+
+bool valueAt(const std::vector<bool>& values, size_t index) {
+    return index < values.size() ? values[index] : false;
+}
+
+void printHandshakeSnapshot(const std::string& label,
+                            const std::vector<bool>& outputs,
+                            const std::vector<bool>& commands,
+                            const std::vector<bool>& plant_inputs,
+                            const PlcStatus& status) {
+    const bool start = valueAt(commands, 0);
+    const bool stop = valueAt(commands, 1);
+    const bool auto_mode = valueAt(commands, 4);
+    const bool entry = valueAt(plant_inputs, 0);
+    const bool clamp_open = valueAt(plant_inputs, 2);
+    const bool clamp_closed = valueAt(plant_inputs, 3);
+    const bool guard_closed = valueAt(plant_inputs, 8);
+    const bool estop_ok = valueAt(plant_inputs, 9);
+    const bool reject_bin_full = valueAt(plant_inputs, 10);
+    const bool part_present = valueAt(plant_inputs, 11);
+    const bool jam_detected = valueAt(plant_inputs, 12);
+    const bool expected_permissive = estop_ok && guard_closed && !reject_bin_full;
+
+    std::cout << "\nPLC handshake diagnostics - " << label << '\n';
+    std::cout << "StartCommand: " << start << '\n';
+    std::cout << "StopCommand: " << stop << '\n';
+    std::cout << "AutoMode: " << auto_mode << '\n';
+    std::cout << "EStopOK: " << estop_ok << '\n';
+    std::cout << "GuardClosed: " << guard_closed << '\n';
+    std::cout << "ClampOpen: " << clamp_open << '\n';
+    std::cout << "ClampClosed: " << clamp_closed << '\n';
+    std::cout << "RejectBinFull: " << reject_bin_full << '\n';
+    std::cout << "JamDetected: " << jam_detected << '\n';
+    std::cout << "EntrySensor: " << entry << '\n';
+    std::cout << "PartPresent: " << part_present << '\n';
+    std::cout << "Expected MachinePermissive from located inputs: " << expected_permissive << '\n';
+    std::cout << "ConveyorMotor: " << valueAt(outputs, 0) << '\n';
+    std::cout << "GreenStackLight: " << valueAt(outputs, 6) << '\n';
+    std::cout << "YellowStackLight: " << valueAt(outputs, 7) << '\n';
+    std::cout << "RedStackLight: " << valueAt(outputs, 8) << '\n';
+    std::cout << "ActiveFaultCode: " << status.active_fault_code << '\n';
+    std::cout << "ActiveFaultSeverity: " << status.active_fault_severity << '\n';
+    std::cout << "SequenceState: " << static_cast<int>(status.sequence_state) << " (" << toString(status.sequence_state) << ")\n";
+}
+
+int runPlcDiagnostics(const CliOptions& options) {
+    ModbusClient plc(options.plc_host, options.plc_port, static_cast<uint8_t>(options.modbus_unit));
+    if (!plc.connect()) {
+        std::cout << "OpenPLC Modbus TCP: DISCONNECTED\n";
+        std::cout << "Error: " << plc.lastError() << '\n';
+        return 1;
+    }
+
+    PlcInputs initial_inputs;
+    initial_inputs.entry_sensor = true;
+    initial_inputs.clamp_open = true;
+    initial_inputs.clamp_closed = false;
+    initial_inputs.guard_closed = true;
+    initial_inputs.estop_ok = true;
+    initial_inputs.reject_bin_full = false;
+    initial_inputs.part_present = true;
+    initial_inputs.jam_detected = false;
+
+    PlcCommands commands;
+    commands.auto_mode = true;
+    commands.start = false;
+    commands.stop = false;
+    plc.writeMultipleCoils(PlcIoOffsets::PlantInputBase, packPlantInputs(initial_inputs));
+    plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+    std::vector<bool> outputs, command_readback, plant_readback;
+    std::vector<uint16_t> regs;
+    PlcStatus status;
+    plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, outputs);
+    plc.readCoils(PlcIoOffsets::CommandBase, PlcIoOffsets::CommandCount, command_readback);
+    plc.readCoils(PlcIoOffsets::PlantInputBase, PlcIoOffsets::PlantInputCount, plant_readback);
+    if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
+        status = unpackStatusRegisters(regs, status);
+    }
+    printHandshakeSnapshot("before Start", outputs, command_readback, plant_readback, status);
+
+    commands.start = true;
+    for (int i = 0; i < 10; ++i) {
+        plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));
+        std::this_thread::sleep_for(std::chrono::milliseconds(options.poll_ms));
+    }
+
+    plc.readCoils(PlcIoOffsets::OutputBase, PlcIoOffsets::OutputCount, outputs);
+    plc.readCoils(PlcIoOffsets::CommandBase, PlcIoOffsets::CommandCount, command_readback);
+    plc.readCoils(PlcIoOffsets::PlantInputBase, PlcIoOffsets::PlantInputCount, plant_readback);
+    if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
+        status = unpackStatusRegisters(regs, status);
+    }
+    printHandshakeSnapshot("during Start", outputs, command_readback, plant_readback, status);
+    std::cout << "\nNote: RunLatch and MachinePermissive are not externally observable in the current PLCOpen XML because they are POU-local variables.\n";
+
+    commands.start = false;
+    plc.writeMultipleCoils(PlcIoOffsets::CommandBase, packCommands(commands));
+    return status.sequence_state == PlcSequenceState::Idle ? 1 : 0;
 }
 
 int runLivePlc(const CliOptions& options) {
@@ -266,6 +369,9 @@ int main(int argc, char** argv) {
             printHelp();
             return 0;
         case CliExecutionPath::PlcHealthCheckOnly:
+            return runLivePlc(options);
+        case CliExecutionPath::PlcDiagnosticsOnly:
+            return runPlcDiagnostics(options);
         case CliExecutionPath::PlcLiveSimulation:
             return runLivePlc(options);
         case CliExecutionPath::StandaloneSimulation:
