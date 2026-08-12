@@ -7,7 +7,7 @@ This folder contains the OpenPLC-ready source and tag tables for the virtual aut
 - `modbus_map.csv` defines the Modbus TCP interface between OpenPLC, the C++ plant and the HMI.
 - `io_tags.csv` provides a recruiter/interviewer-readable tag table.
 
-Located Modbus variables are declared as PLCOpen `globalVars` under the resource. The `AutomationCell` POU references those global names from Ladder rungs and does not declare located variables inside `VAR_INPUT` or `VAR_OUTPUT`, which STruC++ rejects.
+Located Modbus variables are declared as PLCOpen `globalVars` under the resource. The `AutomationCell` POU references them through typed `externalVars` without locations. This keeps addresses out of `VAR_INPUT` / `VAR_OUTPUT`, while avoiding untyped `ANY_BIT` references during STruC++ compilation.
 
 ## Import in OpenPLC Editor
 
