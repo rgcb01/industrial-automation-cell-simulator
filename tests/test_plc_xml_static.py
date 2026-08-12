@@ -51,6 +51,17 @@ def test_sequence_state_and_fault_registers_are_written():
     assert "ActiveFaultSeverity" in expressions
 
 
+def test_move_blocks_have_openplc_generated_temporaries_declared():
+    root = parse_xml()
+    local_vars = variables(root.find(".//p:pou[@name='AutomationCell']/p:interface/p:localVars", NS))
+    for block in root.findall(".//p:block", NS):
+        if block.attrib.get("typeName") != "MOVE":
+            continue
+        local_id = block.attrib["localId"]
+        assert f"_TMP_MOVE{local_id}_ENO" in local_vars
+        assert f"_TMP_MOVE{local_id}_OUT" in local_vars
+
+
 def test_each_set_fault_coil_has_reset_path():
     root = parse_xml()
     coils = root.findall(".//p:coil", NS)
@@ -89,6 +100,7 @@ if __name__ == "__main__":
         test_diagnostic_variables_are_located_globals_and_external,
         test_no_duplicate_located_addresses,
         test_sequence_state_and_fault_registers_are_written,
+        test_move_blocks_have_openplc_generated_temporaries_declared,
         test_each_set_fault_coil_has_reset_path,
         test_csv_maps_match_xml_locations,
     ]
