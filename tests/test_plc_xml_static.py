@@ -19,6 +19,35 @@ PHYSICAL_OUTPUTS = {
     "YellowStackLight",
     "RedStackLight",
 }
+AUTO_COMMANDS = {
+    "AutoConveyorCmd",
+    "AutoClampExtendCmd",
+    "AutoClampRetractCmd",
+    "AutoProcessStartCmd",
+    "AutoInspectionTriggerCmd",
+    "AutoRejectActuatorCmd",
+    "AutoGreenLightCmd",
+    "AutoYellowLightCmd",
+    "AutoRedLightCmd",
+}
+MANUAL_COMMANDS = {
+    "ManualConveyorCmd",
+    "ManualClampExtendCmd",
+    "ManualClampRetractCmd",
+    "ManualProcessStartCmd",
+    "ManualRejectActuatorCmd",
+}
+FINAL_COMMANDS = {
+    "FinalConveyorCmd",
+    "FinalClampExtendCmd",
+    "FinalClampRetractCmd",
+    "FinalProcessStartCmd",
+    "FinalInspectionTriggerCmd",
+    "FinalRejectActuatorCmd",
+    "FinalGreenLightCmd",
+    "FinalYellowLightCmd",
+    "FinalRedLightCmd",
+}
 
 
 def parse_xml():
@@ -66,6 +95,27 @@ def contacts_on_same_y(root, y_position):
         if position.attrib.get("y") == str(y_position):
             contacts.append((variable.text, contact.attrib.get("negated") == "true"))
     return contacts
+
+
+def contact_by_id(root):
+    return {contact.attrib["localId"]: contact for contact in root.findall(".//p:contact", NS)}
+
+
+def contacts_upstream_of(root, local_id):
+    contacts = contact_by_id(root)
+    current = contacts.get(local_id)
+    result = []
+    while current is not None:
+        variable = current.find("p:variable", NS)
+        if variable is not None:
+            result.append((variable.text, current.attrib.get("negated") == "true"))
+        connection = current.find("./p:connectionPointIn/p:connection", NS)
+        current = contacts.get(connection.attrib["refLocalId"]) if connection is not None else None
+    return set(result)
+
+
+def normal_coils(root, tag_name):
+    return [coil for coil in coil_variables(root, tag_name) if coil.attrib.get("storage") == "none"]
 
 
 def test_machine_permissive_has_one_authoritative_set_rung_and_expected_reset_rungs():
@@ -151,6 +201,66 @@ def test_each_physical_output_has_exactly_one_normal_writer():
         assert len(coils) == 1, output
 
 
+def test_intermediate_commands_have_one_authoritative_normal_writer():
+    root = parse_xml()
+    for command in AUTO_COMMANDS | MANUAL_COMMANDS:
+        writers = normal_coils(root, command)
+        assert len(writers) <= 1, command
+
+    assert len(normal_coils(root, "AutoConveyorCmd")) == 1
+    auto_conveyor = normal_coils(root, "AutoConveyorCmd")[0]
+    input_refs = {
+        connection.attrib["refLocalId"]
+        for connection in auto_conveyor.findall("./p:connectionPointIn/p:connection", NS)
+    }
+    assert input_refs == {"49", "152"}
+    assert {
+        ("STEP_INDEXING", False),
+        ("MachinePermissive", False),
+        ("ClampClosed", True),
+    } <= contacts_upstream_of(root, "49")
+    assert {
+        ("STEP_RELEASING", False),
+        ("ClampOpen", False),
+        ("ClampClosed", True),
+    } <= contacts_upstream_of(root, "152")
+
+
+def test_final_commands_are_arbitrated_before_physical_outputs():
+    root = parse_xml()
+    for command in FINAL_COMMANDS:
+        assert not normal_coils(root, command), command
+        reset_writers = [coil for coil in coil_variables(root, command) if coil.attrib.get("storage") == "reset"]
+        set_writers = [coil for coil in coil_variables(root, command) if coil.attrib.get("storage") == "set"]
+        assert len(reset_writers) == 1, command
+        assert set_writers, command
+
+
+def test_step_indexing_can_energize_conveyor_motor():
+    root = parse_xml()
+    auto_conveyor = normal_coils(root, "AutoConveyorCmd")[0]
+    final_set = [coil for coil in coil_variables(root, "FinalConveyorCmd") if coil.attrib.get("storage") == "set"]
+    physical = normal_coils(root, "ConveyorMotor")[0]
+
+    assert any(
+        ("AutoConveyorCmd", False)
+        in contacts_upstream_of(root, coil.find("./p:connectionPointIn/p:connection", NS).attrib["refLocalId"])
+        for coil in final_set
+    )
+    assert ("FinalConveyorCmd", False) in contacts_upstream_of(
+        root,
+        physical.find("./p:connectionPointIn/p:connection", NS).attrib["refLocalId"],
+    )
+    assert {
+        ("STEP_INDEXING", False),
+        ("MachinePermissive", False),
+        ("ClampClosed", True),
+    } <= contacts_upstream_of(
+        root,
+        auto_conveyor.find("./p:connectionPointIn/p:connection[@refLocalId='49']", NS).attrib["refLocalId"],
+    )
+
+
 def test_timeout_fault_rungs_include_step_timer_and_missing_feedback():
     root = parse_xml()
     expected = {
@@ -223,6 +333,39 @@ def test_sequence_state_has_deterministic_state_writers_only():
         parent = next(element for element in root.iter() if write in list(element))
         assert parent.attrib.get("negated") == "false"
 
+    expected_states = {
+        "1059": ("0", {
+            ("FaultLatched", True),
+            ("RunLatch", True),
+            ("STEP_WAITING", True),
+            ("STEP_INDEXING", True),
+            ("STEP_CLAMPING", True),
+            ("STEP_PROCESSING", True),
+            ("STEP_INSPECTING", True),
+            ("STEP_ACCEPTING", True),
+            ("STEP_REJECTING", True),
+            ("STEP_RELEASING", True),
+        }),
+        "1063": ("10", {("STEP_WAITING", False)}),
+        "1067": ("20", {("STEP_INDEXING", False)}),
+        "1071": ("40", {("STEP_CLAMPING", False)}),
+        "1075": ("50", {("STEP_PROCESSING", False)}),
+        "1079": ("60", {("STEP_INSPECTING", False)}),
+        "1083": ("70", {("STEP_ACCEPTING", False)}),
+        "1087": ("80", {("STEP_REJECTING", False)}),
+        "1091": ("90", {("STEP_RELEASING", False)}),
+        "1095": ("100", {("FaultLatched", False)}),
+        "1099": ("100", {("F001_EStopActive", False)}),
+    }
+
+    for local_id, (state_value, required_contacts) in expected_states.items():
+        block = root.find(f".//p:block[@localId='{local_id}']", NS)
+        assert block is not None, local_id
+        expression = block.find("./p:inputVariables/p:variable[@formalParameter='IN']/p:expression", NS)
+        assert expression.text == state_value
+        en_connection = block.find("./p:inputVariables/p:variable[@formalParameter='EN']//p:connection", NS)
+        assert required_contacts <= contacts_upstream_of(root, en_connection.attrib["refLocalId"])
+
 
 def test_move_blocks_have_openplc_generated_temporaries_declared():
     root = parse_xml()
@@ -277,6 +420,9 @@ if __name__ == "__main__":
         test_no_duplicate_located_addresses,
         test_sequence_state_and_fault_registers_are_written,
         test_each_physical_output_has_exactly_one_normal_writer,
+        test_intermediate_commands_have_one_authoritative_normal_writer,
+        test_final_commands_are_arbitrated_before_physical_outputs,
+        test_step_indexing_can_energize_conveyor_motor,
         test_timeout_fault_rungs_include_step_timer_and_missing_feedback,
         test_ton_inputs_are_driven_by_sequence_steps,
         test_step_transitions_reset_previous_step,
