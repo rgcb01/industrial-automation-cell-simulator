@@ -118,6 +118,23 @@ def normal_coils(root, tag_name):
     return [coil for coil in coil_variables(root, tag_name) if coil.attrib.get("storage") == "none"]
 
 
+def reset_coils(root, tag_name):
+    return [coil for coil in coil_variables(root, tag_name) if coil.attrib.get("storage") == "reset"]
+
+
+def contacts_for_coil(root, coil):
+    position = coil.find("p:position", NS)
+    return set(contacts_on_same_y(root, position.attrib["y"]))
+
+
+def rung_is_true(contacts, values):
+    for name, negated in contacts:
+        value = values.get(name, False)
+        if negated == value:
+            return False
+    return True
+
+
 def out_variables(root, expression_name):
     return [
         out_var
@@ -439,6 +456,109 @@ def test_active_fault_severity_priority():
     assert {("F001_EStopActive", False)} <= block_gate_contacts(root, emergency_severity)
 
 
+def test_fault_resets_do_not_require_transient_success_sensors():
+    root = parse_xml()
+    forbidden_positive_contacts = {
+        "F003_IndexTimeout": ("StationSensor", False),
+        "F004_ClampCloseTimeout": ("ClampClosed", False),
+        "F006_ProcessTimeout": ("ProcessComplete", False),
+        "F007_InspectionTimeout": ("InspectionComplete", False),
+        "F008_ExitTimeout": ("ExitSensor", False),
+    }
+    for fault, forbidden_contact in forbidden_positive_contacts.items():
+        for coil in reset_coils(root, fault):
+            assert forbidden_contact not in contacts_for_coil(root, coil)
+
+
+def test_recoverable_fault_reset_semantics_match_idle_recovery():
+    root = parse_xml()
+    expected_contacts = {
+        "F001_EStopActive": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False)},
+        "F002_GuardOpen": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False)},
+        "F003_IndexTimeout": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("STEP_INDEXING", True)},
+        "F004_ClampCloseTimeout": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("ClampOpen", False), ("STEP_CLAMPING", True)},
+        "F005_ClampOpenTimeout": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("STEP_RELEASING", True)},
+        "F006_ProcessTimeout": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("STEP_PROCESSING", True)},
+        "F007_InspectionTimeout": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("STEP_INSPECTING", True)},
+        "F008_ExitTimeout": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("STEP_RELEASING", True)},
+        "F010_RejectBinFull": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("RejectBinFull", True)},
+        "F011_PartJam": {("ResetCommand", False), ("FaultAcknowledged", False), ("EStopOK", False), ("GuardClosed", False), ("JamDetected", True)},
+    }
+    for fault, contacts in expected_contacts.items():
+        assert any(contacts <= contacts_for_coil(root, coil) for coil in reset_coils(root, fault)), fault
+
+
+def test_healthy_idle_can_reset_recoverable_historical_faults():
+    root = parse_xml()
+    healthy_idle = {
+        "ResetCommand": True,
+        "FaultAcknowledged": True,
+        "EStopOK": True,
+        "GuardClosed": True,
+        "ClampOpen": True,
+        "ClampClosed": False,
+        "StationSensor": False,
+        "ProcessComplete": False,
+        "InspectionComplete": False,
+        "ExitSensor": False,
+        "RejectBinFull": False,
+        "JamDetected": False,
+        "STEP_INDEXING": False,
+        "STEP_CLAMPING": False,
+        "STEP_RELEASING": False,
+        "STEP_PROCESSING": False,
+        "STEP_INSPECTING": False,
+    }
+    recoverable_faults = [
+        "F001_EStopActive",
+        "F002_GuardOpen",
+        "F003_IndexTimeout",
+        "F004_ClampCloseTimeout",
+        "F005_ClampOpenTimeout",
+        "F006_ProcessTimeout",
+        "F007_InspectionTimeout",
+        "F008_ExitTimeout",
+        "F009_SensorConflict",
+        "F010_RejectBinFull",
+        "F011_PartJam",
+    ]
+    for fault in recoverable_faults:
+        assert any(rung_is_true(contacts_for_coil(root, coil), healthy_idle) for coil in reset_coils(root, fault)), fault
+
+
+def test_fault_latched_reset_requires_all_individual_faults_clear():
+    root = parse_xml()
+    reset = reset_coils(root, "FaultLatched")[0]
+    contacts = contacts_for_coil(root, reset)
+    fault_bits = {
+        "F001_EStopActive",
+        "F002_GuardOpen",
+        "F003_IndexTimeout",
+        "F004_ClampCloseTimeout",
+        "F005_ClampOpenTimeout",
+        "F006_ProcessTimeout",
+        "F007_InspectionTimeout",
+        "F008_ExitTimeout",
+        "F009_SensorConflict",
+        "F010_RejectBinFull",
+        "F011_PartJam",
+    }
+    for fault in fault_bits:
+        assert (fault, True) in contacts
+
+    healthy_reset = {
+        "ResetCommand": True,
+        "FaultAcknowledged": True,
+        "EStopOK": True,
+        "GuardClosed": True,
+        **{fault: False for fault in fault_bits},
+    }
+    assert rung_is_true(contacts, healthy_reset)
+    blocked_reset = dict(healthy_reset)
+    blocked_reset["F004_ClampCloseTimeout"] = True
+    assert not rung_is_true(contacts, blocked_reset)
+
+
 def test_move_blocks_have_openplc_generated_temporaries_declared():
     root = parse_xml()
     local_vars = variables(root.find(".//p:pou[@name='AutomationCell']/p:interface/p:localVars", NS))
@@ -524,6 +644,10 @@ if __name__ == "__main__":
         test_active_fault_code_priority_chain_and_expected_codes,
         test_fault_latched_can_only_be_set_from_reported_fault_bits,
         test_active_fault_severity_priority,
+        test_fault_resets_do_not_require_transient_success_sensors,
+        test_recoverable_fault_reset_semantics_match_idle_recovery,
+        test_healthy_idle_can_reset_recoverable_historical_faults,
+        test_fault_latched_reset_requires_all_individual_faults_clear,
         test_move_blocks_have_openplc_generated_temporaries_declared,
         test_sel_blocks_have_openplc_generated_temporaries_declared,
         test_ld_connections_reference_existing_local_ids,
