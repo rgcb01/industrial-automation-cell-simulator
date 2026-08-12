@@ -10,6 +10,7 @@
 #include "control/Interlocks.h"
 #include "faults/FaultManager.h"
 #include "integration/VirtualPlcCell.h"
+#include "plant/DigitalPlant.h"
 #include "plc/LadderController.h"
 #include "plc/PlcIoMap.h"
 #include "simulation/CellSimulator.h"
@@ -81,6 +82,19 @@ int main() {
         REQUIRE_FALSE(options.health_check);
         REQUIRE_EQ(options.fault, std::string("clamp-sensor-off"));
         REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcLiveSimulation);
+    }});
+
+    tests.push_back({"cli plc reject fault remains live inspection scenario", [] {
+        auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--parts", "1", "--fault", "reject"});
+        REQUIRE_EQ(options.fault, std::string("reject"));
+        REQUIRE_EQ(executionPath(options), CliExecutionPath::PlcLiveSimulation);
+    }});
+
+    tests.push_back({"cli parses live timeout and inspection result override", [] {
+        auto options = parseTestArgs({"cell_simulator", "--mode", "plc", "--timeout-s", "12.5",
+                                      "--inspection-result", "reject"});
+        REQUIRE_NEAR(options.timeout_s, 12.5, 0.001);
+        REQUIRE_EQ(options.inspection_result, std::string("reject"));
     }});
 
     tests.push_back({"normal pass cycle completes", [] {
@@ -298,6 +312,17 @@ int main() {
         auto result = cell.run(1, 20.0, 0.02);
         REQUIRE_TRUE(result.completed);
         REQUIRE_EQ(result.rejected_parts, 1);
+    }});
+
+    tests.push_back({"digital plant reject override exposes failed inspection feedback", [] {
+        DigitalPlant plant(fastConfig(), 42);
+        plant.forceNextPartReject(true);
+        PlcOutputs outputs;
+        outputs.inspection_trigger = true;
+        for (int i = 0; i < 20; ++i) plant.step(outputs, PlcSequenceState::Inspecting, 0.02);
+        REQUIRE_TRUE(plant.inputs().inspection_complete);
+        REQUIRE_FALSE(plant.inputs().inspection_pass);
+        REQUIRE_FALSE(plant.snapshot().current_part_good);
     }});
 
     tests.push_back({"virtual PLC blocks conveyor with clamp closed", [] {

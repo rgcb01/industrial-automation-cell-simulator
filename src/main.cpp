@@ -23,12 +23,14 @@ void printHelp() {
               << "Options:\n"
               << "  --mode standalone|plc\n"
               << "  --scenario normal|reject|clamp-fault|process-timeout|jam|sensor-conflict|estop|reject-bin-full\n"
-              << "  --fault none|clamp-stuck|clamp-sensor-off|station-sensor-off|process-timeout|inspection-timeout|exit-jam|sensor-conflict|reject-bin-full|estop|guard-open\n"
+              << "  --fault none|reject|clamp-stuck|clamp-sensor-off|station-sensor-off|process-timeout|inspection-timeout|exit-jam|sensor-conflict|reject-bin-full|estop|guard-open\n"
               << "  --plc-host HOST\n"
               << "  --plc-port PORT\n"
               << "  --modbus-unit ID\n"
               << "  --plc-diagnostics\n"
               << "  --poll-ms MS\n"
+              << "  --timeout-s S\n"
+              << "  --inspection-result auto|pass|reject\n"
               << "  --parts N\n"
               << "  --seed N\n"
               << "  --speed N\n";
@@ -45,6 +47,7 @@ FaultInjectionMode liveFaultFromString(const std::string& name) {
     if (name == "reject-bin-full") return FaultInjectionMode::RejectBinFull;
     if (name == "estop") return FaultInjectionMode::EmergencyStop;
     if (name == "guard-open") return FaultInjectionMode::SafetyGuardOpen;
+    if (name == "reject") return FaultInjectionMode::None;
     return faultModeFromString(name);
 }
 
@@ -140,6 +143,53 @@ bool livePreflight(ModbusClient& plc, const CliOptions& options) {
 
 bool valueAt(const std::vector<bool>& values, size_t index) {
     return index < values.size() ? values[index] : false;
+}
+
+bool requestInspectionReject(const CliOptions& options) {
+    return options.scenario == "reject" || options.fault == "reject" || options.inspection_result == "reject";
+}
+
+bool requestInspectionPass(const CliOptions& options) {
+    return options.inspection_result == "pass";
+}
+
+void applyDiagnosticCoils(PlcStatus& status, const std::vector<bool>& diagnostics) {
+    status.run_latch = valueAt(diagnostics, 0);
+    status.machine_permissive = valueAt(diagnostics, 1);
+    status.fault_latched = valueAt(diagnostics, 2);
+    status.fault_acknowledged = valueAt(diagnostics, 3);
+}
+
+void printLiveTimeoutDiagnostics(const PlcOutputs& outputs, const PlcStatus& status, const DigitalPlant& plant) {
+    const auto snap = plant.snapshot();
+    const auto& inputs = plant.inputs();
+    std::cout << "Live validation timeout reached\n";
+    std::cout << "SequenceState: " << static_cast<int>(status.sequence_state) << " (" << toString(status.sequence_state) << ")\n";
+    std::cout << "ActiveFaultCode: " << status.active_fault_code << '\n';
+    std::cout << "ActiveFaultSeverity: " << status.active_fault_severity << '\n';
+    std::cout << "FaultLatched: " << status.fault_latched << '\n';
+    std::cout << "RunLatch: " << status.run_latch << '\n';
+    std::cout << "MachinePermissive: " << status.machine_permissive << '\n';
+    std::cout << "PLC outputs: ConveyorMotor=" << outputs.conveyor_motor
+              << " ClampExtend=" << outputs.clamp_extend
+              << " ClampRetract=" << outputs.clamp_retract
+              << " ProcessStart=" << outputs.process_start
+              << " InspectionTrigger=" << outputs.inspection_trigger
+              << " RejectActuator=" << outputs.reject_actuator
+              << " RedStackLight=" << outputs.red_stack_light << '\n';
+    std::cout << "Plant sensors: EntrySensor=" << inputs.entry_sensor
+              << " StationSensor=" << inputs.station_sensor
+              << " ClampOpen=" << inputs.clamp_open
+              << " ClampClosed=" << inputs.clamp_closed
+              << " ProcessComplete=" << inputs.process_complete
+              << " InspectionComplete=" << inputs.inspection_complete
+              << " InspectionPass=" << inputs.inspection_pass
+              << " ExitSensor=" << inputs.exit_sensor
+              << " EStopOK=" << inputs.estop_ok
+              << " GuardClosed=" << inputs.guard_closed
+              << " RejectBinFull=" << inputs.reject_bin_full
+              << " JamDetected=" << inputs.jam_detected << '\n';
+    std::cout << "Plant position: part=" << snap.part_position << " clamp=" << snap.clamp_position << '\n';
 }
 
 void printHandshakeSnapshot(const std::string& label,
@@ -253,7 +303,8 @@ int runLivePlc(const CliOptions& options) {
     MachineConfig config;
     config.defect_probability = 0.10;
     DigitalPlant plant(config, options.seed);
-    if (options.scenario == "reject") plant.forceNextPartReject(true);
+    if (requestInspectionReject(options)) plant.forceNextPartReject(true);
+    else if (requestInspectionPass(options)) plant.forceNextPartReject(false);
     plant.setFaultMode(liveFaultFromString(options.fault == "none" ? options.scenario : options.fault));
 
     PlcCommands commands;
@@ -267,10 +318,12 @@ int runLivePlc(const CliOptions& options) {
     std::cout << "PLC live mode started\n";
     std::cout << "Target parts: " << options.parts << '\n';
     std::cout << "Fault injection: " << (options.fault == "none" ? options.scenario : options.fault) << '\n';
+    std::cout << "Inspection result override: " << options.inspection_result << '\n';
+    std::cout << "Live timeout: " << options.timeout_s << " s\n";
     std::cout << std::flush;
 
     const double dt_s = options.poll_ms / 1000.0;
-    const int max_polls = static_cast<int>((options.parts * 20.0 + 60.0) / dt_s);
+    const int max_polls = std::max(1, static_cast<int>(options.timeout_s / dt_s));
     PlantSnapshot last_snapshot;
     PlcOutputs last_outputs;
     int last_fault_code = -1;
@@ -295,6 +348,10 @@ int runLivePlc(const CliOptions& options) {
         std::vector<uint16_t> regs;
         if (plc.readHoldingRegisters(PlcIoOffsets::StatusRegisterBase, PlcIoOffsets::StatusRegisterCount, regs)) {
             status = unpackStatusRegisters(regs, status);
+        }
+        std::vector<bool> diagnostic_readback;
+        if (plc.readCoils(PlcIoOffsets::DiagnosticBase, PlcIoOffsets::DiagnosticCount, diagnostic_readback)) {
+            applyDiagnosticCoils(status, diagnostic_readback);
         }
         if (status.sequence_state != PlcSequenceState::Idle || poll >= 25) {
             start_command_active = false;
@@ -342,7 +399,11 @@ int runLivePlc(const CliOptions& options) {
         if (!plc_sequence_started && snap.time_s >= 5.0) {
             std::cout << "PLC live mode did not start: no sequence or output transition observed after "
                       << snap.time_s << " s\n";
+            printLiveTimeoutDiagnostics(outputs, status, plant);
             break;
+        }
+        if (poll + 1 >= max_polls && snap.total_parts < options.parts && status.active_fault_code == 0) {
+            printLiveTimeoutDiagnostics(outputs, status, plant);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(options.poll_ms));
     }

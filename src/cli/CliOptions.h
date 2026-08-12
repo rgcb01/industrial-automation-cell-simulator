@@ -15,6 +15,8 @@ struct CliOptions {
     int parts = 1;
     unsigned seed = 42;
     double speed = 20.0;
+    double timeout_s = 30.0;
+    std::string inspection_result = "auto";
     bool help = false;
     bool health_check = false;
     bool plc_diagnostics = false;

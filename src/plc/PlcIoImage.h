@@ -8,13 +8,15 @@ enum class PlcSequenceState {
     Idle = 0,
     Waiting = 10,
     Indexing = 20,
-    Clamping = 30,
-    Processing = 40,
-    Inspecting = 50,
-    Releasing = 60,
-    Rejecting = 70,
-    Fault = 90,
-    EmergencyStop = 100
+    Positioning = 30,
+    Clamping = 40,
+    Processing = 50,
+    Inspecting = 60,
+    Accepting = 70,
+    Rejecting = 80,
+    Releasing = 90,
+    Fault = 100,
+    EmergencyStop = 110
 };
 
 struct PlcInputs {
@@ -75,9 +77,11 @@ inline std::string toString(PlcSequenceState state) {
         case PlcSequenceState::Idle: return "IDLE";
         case PlcSequenceState::Waiting: return "WAITING";
         case PlcSequenceState::Indexing: return "INDEXING";
+        case PlcSequenceState::Positioning: return "POSITIONING";
         case PlcSequenceState::Clamping: return "CLAMPING";
         case PlcSequenceState::Processing: return "PROCESSING";
         case PlcSequenceState::Inspecting: return "INSPECTING";
+        case PlcSequenceState::Accepting: return "ACCEPTING";
         case PlcSequenceState::Releasing: return "RELEASING";
         case PlcSequenceState::Rejecting: return "REJECTING";
         case PlcSequenceState::Fault: return "FAULT";

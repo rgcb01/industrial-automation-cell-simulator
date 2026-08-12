@@ -19,6 +19,8 @@ CliOptions parseCliArgs(int argc, char** argv) {
         else if (arg == "--parts" && i + 1 < argc) options.parts = std::stoi(argv[++i]);
         else if (arg == "--seed" && i + 1 < argc) options.seed = static_cast<unsigned>(std::stoul(argv[++i]));
         else if (arg == "--speed" && i + 1 < argc) options.speed = std::stod(argv[++i]);
+        else if (arg == "--timeout-s" && i + 1 < argc) options.timeout_s = std::stod(argv[++i]);
+        else if (arg == "--inspection-result" && i + 1 < argc) options.inspection_result = argv[++i];
     }
     return options;
 }

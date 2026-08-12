@@ -118,6 +118,35 @@ def normal_coils(root, tag_name):
     return [coil for coil in coil_variables(root, tag_name) if coil.attrib.get("storage") == "none"]
 
 
+def out_variables(root, expression_name):
+    return [
+        out_var
+        for out_var in root.findall(".//p:outVariable", NS)
+        if out_var.find("p:expression", NS) is not None
+        and out_var.find("p:expression", NS).text == expression_name
+    ]
+
+
+def sel_writer(root, expression_name):
+    writers = out_variables(root, expression_name)
+    assert len(writers) == 1, expression_name
+    connection = writers[0].find(".//p:connection", NS)
+    block = root.find(f".//p:block[@localId='{connection.attrib['refLocalId']}']", NS)
+    assert block is not None
+    assert block.attrib.get("typeName") == "SEL"
+    return block
+
+
+def block_input_expression(block, formal_parameter):
+    expression = block.find(f"./p:inputVariables/p:variable[@formalParameter='{formal_parameter}']/p:expression", NS)
+    return expression.text if expression is not None else None
+
+
+def block_gate_contacts(root, block):
+    connection = block.find("./p:inputVariables/p:variable[@formalParameter='G']//p:connection", NS)
+    return contacts_upstream_of(root, connection.attrib["refLocalId"])
+
+
 def test_machine_permissive_has_one_authoritative_set_rung_and_expected_reset_rungs():
     root = parse_xml()
     coils = coil_variables(root, "MachinePermissive")
@@ -327,44 +356,87 @@ def test_step_transitions_reset_previous_step():
 
 def test_sequence_state_has_deterministic_state_writers_only():
     root = parse_xml()
-    writes = [expr for expr in root.findall(".//p:outVariable/p:expression", NS) if expr.text == "SequenceState"]
-    assert len(writes) == 11
-    for write in writes:
-        parent = next(element for element in root.iter() if write in list(element))
-        assert parent.attrib.get("negated") == "false"
+    final_writer = sel_writer(root, "SequenceState")
+    assert block_input_expression(final_writer, "IN1") == "110"
+    assert {("F001_EStopActive", False)} <= block_gate_contacts(root, final_writer)
 
-    expected_states = {
-        "1059": ("0", {
-            ("FaultLatched", True),
-            ("RunLatch", True),
-            ("STEP_WAITING", True),
-            ("STEP_INDEXING", True),
-            ("STEP_CLAMPING", True),
-            ("STEP_PROCESSING", True),
-            ("STEP_INSPECTING", True),
-            ("STEP_ACCEPTING", True),
-            ("STEP_REJECTING", True),
-            ("STEP_RELEASING", True),
-        }),
-        "1063": ("10", {("STEP_WAITING", False)}),
-        "1067": ("20", {("STEP_INDEXING", False)}),
-        "1071": ("40", {("STEP_CLAMPING", False)}),
-        "1075": ("50", {("STEP_PROCESSING", False)}),
-        "1079": ("60", {("STEP_INSPECTING", False)}),
-        "1083": ("70", {("STEP_ACCEPTING", False)}),
-        "1087": ("80", {("STEP_REJECTING", False)}),
-        "1091": ("90", {("STEP_RELEASING", False)}),
-        "1095": ("100", {("FaultLatched", False)}),
-        "1099": ("100", {("F001_EStopActive", False)}),
+    expected_pairs = {
+        "SequenceStateP1": ("STEP_WAITING", "10"),
+        "SequenceStateP2": ("STEP_INDEXING", "20"),
+        "SequenceStateP3": ("STEP_CLAMPING", "40"),
+        "SequenceStateP4": ("STEP_PROCESSING", "50"),
+        "SequenceStateP5": ("STEP_INSPECTING", "60"),
+        "SequenceStateP6": ("STEP_ACCEPTING", "70"),
+        "SequenceStateP7": ("STEP_REJECTING", "80"),
+        "SequenceStateP8": ("STEP_RELEASING", "90"),
+        "SequenceStateP9": ("FaultLatched", "100"),
     }
+    for temp, (gate, value) in expected_pairs.items():
+        block = sel_writer(root, temp)
+        assert block_input_expression(block, "IN1") == value
+        assert {(gate, False)} <= block_gate_contacts(root, block)
 
-    for local_id, (state_value, required_contacts) in expected_states.items():
-        block = root.find(f".//p:block[@localId='{local_id}']", NS)
-        assert block is not None, local_id
-        expression = block.find("./p:inputVariables/p:variable[@formalParameter='IN']/p:expression", NS)
-        assert expression.text == state_value
-        en_connection = block.find("./p:inputVariables/p:variable[@formalParameter='EN']//p:connection", NS)
-        assert required_contacts <= contacts_upstream_of(root, en_connection.attrib["refLocalId"])
+
+def test_fault_status_registers_have_single_priority_writers():
+    root = parse_xml()
+    assert sel_writer(root, "ActiveFaultCode") is not None
+    assert sel_writer(root, "ActiveFaultSeverity") is not None
+    assert sel_writer(root, "SequenceState") is not None
+
+
+def test_active_fault_code_priority_chain_and_expected_codes():
+    root = parse_xml()
+    expected_codes = {
+        "FaultCodeP1": ("F011_PartJam", "11"),
+        "FaultCodeP2": ("F010_RejectBinFull", "10"),
+        "FaultCodeP3": ("F009_SensorConflict", "9"),
+        "FaultCodeP4": ("F008_ExitTimeout", "8"),
+        "FaultCodeP5": ("F007_InspectionTimeout", "7"),
+        "FaultCodeP6": ("F006_ProcessTimeout", "6"),
+        "FaultCodeP7": ("F005_ClampOpenTimeout", "5"),
+        "FaultCodeP8": ("F004_ClampCloseTimeout", "4"),
+        "FaultCodeP9": ("F003_IndexTimeout", "3"),
+        "FaultCodeP10": ("F002_GuardOpen", "2"),
+        "ActiveFaultCode": ("F001_EStopActive", "1"),
+    }
+    for output, (gate, value) in expected_codes.items():
+        block = sel_writer(root, output)
+        assert block_input_expression(block, "IN1") == value
+        assert {(gate, False)} <= block_gate_contacts(root, block)
+
+
+def test_fault_latched_can_only_be_set_from_reported_fault_bits():
+    root = parse_xml()
+    reported_fault_bits = {
+        "F001_EStopActive",
+        "F002_GuardOpen",
+        "F003_IndexTimeout",
+        "F004_ClampCloseTimeout",
+        "F005_ClampOpenTimeout",
+        "F006_ProcessTimeout",
+        "F007_InspectionTimeout",
+        "F008_ExitTimeout",
+        "F009_SensorConflict",
+        "F010_RejectBinFull",
+        "F011_PartJam",
+    }
+    set_coils = [coil for coil in coil_variables(root, "FaultLatched") if coil.attrib.get("storage") == "set"]
+    assert set_coils
+    for coil in set_coils:
+        connection = coil.find("./p:connectionPointIn/p:connection", NS)
+        contacts = {name for name, _ in contacts_upstream_of(root, connection.attrib["refLocalId"])}
+        assert contacts & reported_fault_bits
+
+
+def test_active_fault_severity_priority():
+    root = parse_xml()
+    fault_severity = sel_writer(root, "FaultSeverityP1")
+    assert block_input_expression(fault_severity, "IN1") == "2"
+    assert {("FaultLatched", False)} <= block_gate_contacts(root, fault_severity)
+
+    emergency_severity = sel_writer(root, "ActiveFaultSeverity")
+    assert block_input_expression(emergency_severity, "IN1") == "3"
+    assert {("F001_EStopActive", False)} <= block_gate_contacts(root, emergency_severity)
 
 
 def test_move_blocks_have_openplc_generated_temporaries_declared():
@@ -427,6 +499,10 @@ if __name__ == "__main__":
         test_ton_inputs_are_driven_by_sequence_steps,
         test_step_transitions_reset_previous_step,
         test_sequence_state_has_deterministic_state_writers_only,
+        test_fault_status_registers_have_single_priority_writers,
+        test_active_fault_code_priority_chain_and_expected_codes,
+        test_fault_latched_can_only_be_set_from_reported_fault_bits,
+        test_active_fault_severity_priority,
         test_move_blocks_have_openplc_generated_temporaries_declared,
         test_each_set_fault_coil_has_reset_path,
         test_csv_maps_match_xml_locations,
