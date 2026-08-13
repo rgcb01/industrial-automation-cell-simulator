@@ -48,10 +48,79 @@ FINAL_COMMANDS = {
     "FinalYellowLightCmd",
     "FinalRedLightCmd",
 }
+FAULT_BITS = {
+    "F001_EStopActive",
+    "F002_GuardOpen",
+    "F003_IndexTimeout",
+    "F004_ClampCloseTimeout",
+    "F005_ClampOpenTimeout",
+    "F006_ProcessTimeout",
+    "F007_InspectionTimeout",
+    "F008_ExitTimeout",
+    "F009_SensorConflict",
+    "F010_RejectBinFull",
+    "F011_PartJam",
+}
+FAULT_SET_IDS = {"168", "173", "290", "292", "302", "294", "296", "300", "178", "182", "186"}
+FAULT_RESET_IDS = {"907", "915", "923", "931", "939", "947", "955", "963", "971", "1526", "979", "987"}
+FAULT_DIAGNOSTIC_IDS = {
+    "1404",
+    "1409",
+    "1414",
+    "1419",
+    "1424",
+    "1429",
+    "1434",
+    "1439",
+    "1444",
+    "1449",
+    "1454",
+    "1459",
+    "1464",
+}
+RUN_LATCH_WRITER_IDS = {"6", "11", "15", "1219", "1223"}
+STEP_WRITER_IDS = {
+    "32",
+    "39",
+    "43",
+    "55",
+    "73",
+    "77",
+    "96",
+    "113",
+    "118",
+    "129",
+    "298",
+    "157",
+    "1234",
+    "1238",
+    "1242",
+    "1246",
+    "1250",
+    "1254",
+    "1258",
+}
+SEQUENCE_STATE_IDS = {"1469", "1474", "1479", "1484", "1489", "1494", "1499", "1504", "1509", "1514"}
 
 
 def parse_xml():
     return ET.parse(XML_PATH).getroot()
+
+
+def ld_body(root):
+    return root.find(".//p:pou[@name='AutomationCell']/p:body/p:LD", NS)
+
+
+def body_index_by_local_id(root):
+    return {
+        element.attrib["localId"]: index
+        for index, element in enumerate(list(ld_body(root)))
+        if "localId" in element.attrib
+    }
+
+
+def execution_index(root, local_id):
+    return body_index_by_local_id(root)[str(local_id)]
 
 
 def variables(parent):
@@ -197,6 +266,98 @@ def test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets():
     assert {("FaultLatched", False)} in reset_contact_sets
     assert {("EStopOK", True)} in reset_contact_sets
     assert {("GuardClosed", True)} in reset_contact_sets
+
+
+def test_fault_detection_and_reset_execute_before_fault_latched_aggregate():
+    root = parse_xml()
+    fault_latched_index = execution_index(root, "1581")
+
+    for local_id in FAULT_SET_IDS | FAULT_RESET_IDS:
+        assert execution_index(root, local_id) < fault_latched_index, local_id
+
+
+def test_derived_fault_state_executes_before_fault_consumers():
+    root = parse_xml()
+    fault_latched_index = execution_index(root, "1581")
+    machine_permissive_index = execution_index(root, "1557")
+
+    assert fault_latched_index < machine_permissive_index
+    for local_id in FAULT_DIAGNOSTIC_IDS:
+        assert fault_latched_index < execution_index(root, local_id), local_id
+
+    assert fault_latched_index < execution_index(root, "15")
+    assert machine_permissive_index < execution_index(root, "6")
+    for local_id in RUN_LATCH_WRITER_IDS:
+        assert machine_permissive_index < execution_index(root, local_id), local_id
+
+
+def test_sequence_and_command_execution_order_matches_scan_phases():
+    root = parse_xml()
+    max_run_latch_writer = max(execution_index(root, local_id) for local_id in RUN_LATCH_WRITER_IDS)
+    min_step_writer = min(execution_index(root, local_id) for local_id in STEP_WRITER_IDS)
+    max_step_writer = max(execution_index(root, local_id) for local_id in STEP_WRITER_IDS)
+    min_sequence_state = min(execution_index(root, local_id) for local_id in SEQUENCE_STATE_IDS)
+    max_sequence_state = max(execution_index(root, local_id) for local_id in SEQUENCE_STATE_IDS)
+    command_writers = {
+        normal_coils(root, command)[0].attrib["localId"]
+        for command in AUTO_COMMANDS | MANUAL_COMMANDS
+        if normal_coils(root, command)
+    }
+    final_writers = {normal_coils(root, command)[0].attrib["localId"] for command in FINAL_COMMANDS}
+    physical_writers = {normal_coils(root, output)[0].attrib["localId"] for output in PHYSICAL_OUTPUTS}
+
+    assert max_run_latch_writer < min_step_writer
+    assert max_step_writer < min_sequence_state
+    assert max_sequence_state < min(execution_index(root, local_id) for local_id in command_writers)
+    assert max(execution_index(root, local_id) for local_id in command_writers) < min(
+        execution_index(root, local_id) for local_id in final_writers
+    )
+    assert max(execution_index(root, local_id) for local_id in final_writers) < min(
+        execution_index(root, local_id) for local_id in physical_writers
+    )
+
+
+def test_fault_bits_are_the_only_persistent_fault_latches():
+    root = parse_xml()
+    fault_prefixes = {f"F{i:03d}" for i in range(1, 12)}
+    persistent_fault_writers = set()
+    for coil in root.findall(".//p:coil", NS):
+        variable = coil.find("p:variable", NS)
+        if variable is None or not variable.text:
+            continue
+        if coil.attrib.get("storage") in {"set", "reset"} and (
+            variable.text.split("_", 1)[0] in fault_prefixes or variable.text == "FaultLatched"
+        ):
+            persistent_fault_writers.add(variable.text)
+
+    assert persistent_fault_writers == FAULT_BITS
+    assert not [coil for coil in coil_variables(root, "FaultLatched") if coil.attrib.get("storage") in {"set", "reset"}]
+
+
+def test_healthy_idle_structurally_produces_no_fault_and_permissive_true():
+    root = parse_xml()
+    fault_latched = normal_coils(root, "FaultLatched")[0]
+    machine_permissive = normal_coils(root, "MachinePermissive")[0]
+    final_red = normal_coils(root, "FinalRedLightCmd")[0]
+    fault_input_refs = {
+        connection.attrib["refLocalId"]
+        for connection in fault_latched.findall("./p:connectionPointIn/p:connection", NS)
+    }
+    fault_inputs = set()
+    for ref in fault_input_refs:
+        contact = root.find(f".//p:contact[@localId='{ref}']", NS)
+        variable = contact.find("p:variable", NS)
+        fault_inputs.add((variable.text, contact.attrib.get("negated") == "true"))
+
+    assert fault_inputs == {(fault, False) for fault in FAULT_BITS}
+    assert contacts_for_coil(root, machine_permissive) == {
+        ("EStopOK", False),
+        ("GuardClosed", False),
+        ("RejectBinFull", True),
+        ("FaultLatched", True),
+    }
+    assert contacts_for_coil(root, final_red) == {("FaultLatched", False)}
+    assert execution_index(root, "1581") < execution_index(root, "1557")
 
 
 def test_stack_lights_are_derived_with_single_normal_writers():
@@ -613,6 +774,11 @@ if __name__ == "__main__":
         test_diagnostic_variables_are_located_globals_and_external,
         test_machine_permissive_has_one_authoritative_combinational_writer,
         test_run_latch_start_rung_consumes_machine_permissive_and_has_safe_resets,
+        test_fault_detection_and_reset_execute_before_fault_latched_aggregate,
+        test_derived_fault_state_executes_before_fault_consumers,
+        test_sequence_and_command_execution_order_matches_scan_phases,
+        test_fault_bits_are_the_only_persistent_fault_latches,
+        test_healthy_idle_structurally_produces_no_fault_and_permissive_true,
         test_stack_lights_are_derived_with_single_normal_writers,
         test_no_duplicate_located_addresses,
         test_ld_local_ids_are_unique,

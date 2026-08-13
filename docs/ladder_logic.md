@@ -4,19 +4,22 @@ The importable PLC controller is stored in `plc/automation_cell.xml` as PLCOpen 
 
 ## Stabilized PLC Scan Architecture
 
-The Ladder program is organized so derived values have one clear write authority:
+The Ladder body is ordered deliberately because OpenPLC generates Structured Text from PLCOpen XML body order. The scan is organized so derived values are recalculated before any downstream rung consumes them:
 
 1. Plant and HMI inputs are read from located Modbus-backed variables.
 2. Individual fault bits `F001` through `F011` latch from PLC-detected conditions.
-3. `FaultLatched` is derived combinationally from the individual fault bits.
-4. `MachinePermissive` is derived from safety and fault state.
-5. `RunLatch` is the master run memory.
-6. Step bits implement the automatic sequence.
-7. Auto and manual requests are converted into intermediate commands.
-8. Final commands arbitrate auto/manual requests.
-9. Physical outputs and diagnostic status registers are written once.
+3. Recoverable fault bits reset from `FaultAcknowledged`, `ResetCommand` and healthy recovery conditions.
+4. `FaultLatched` is derived combinationally from the finalized individual fault bits.
+5. `ActiveFaultCode` and `ActiveFaultSeverity` are derived from the current-scan fault state.
+6. `MachinePermissive` is derived from `EStopOK`, `GuardClosed`, `RejectBinFull` and current `FaultLatched`.
+7. `RunLatch` is evaluated from current `MachinePermissive` and current `FaultLatched`.
+8. Step bits implement the automatic sequence.
+9. `SequenceState` is written after step transitions.
+10. Auto and manual requests are converted into intermediate commands.
+11. Final commands arbitrate auto/manual requests.
+12. Physical outputs are written last.
 
-This avoids a second independent fault memory and prevents scan-order overwrites of derived status.
+This avoids a second independent fault memory and prevents scan-order overwrites or stale derived status from blocking startup.
 
 ## Network 1 - Master Control
 
