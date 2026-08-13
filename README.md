@@ -1,107 +1,99 @@
-# Virtual PLC Industrial Automation Cell
+# Industrial Automation Cell Simulator
 
 ![C++](https://img.shields.io/badge/C%2B%2B-17-blue)
 ![CMake](https://img.shields.io/badge/build-CMake-lightgrey)
 ![OpenPLC](https://img.shields.io/badge/PLC-OpenPLC-green)
-![IEC 61131-3](https://img.shields.io/badge/IEC%2061131--3-ST%20%2F%20Ladder--style-orange)
+![IEC 61131-3](https://img.shields.io/badge/IEC%2061131--3-Ladder%20Logic-orange)
 ![HMI](https://img.shields.io/badge/HMI-Streamlit-red)
 
-This project uses synthetic simulation data and was created as a professional engineering portfolio project.
+PLC-controlled industrial automation cell simulator with OpenPLC, Modbus TCP, C++ digital plant simulation, HMI, fault handling, and deterministic control logic.
 
-## Problem
+This project uses software simulation data and was created as a professional engineering portfolio project.
 
-Industrial automation engineers need to understand how PLC logic, sensors, actuators, permissives, interlocks, alarms, manual mode and fault recovery interact in a production cell.
+## Overview
 
-## Solution
+This repository simulates a small automated manufacturing and inspection cell controlled by an IEC 61131-3 PLC program running in OpenPLC Runtime.
 
-A virtual manufacturing cell prepared for OpenPLC Runtime. The control sequence is represented as IEC 61131-3 logic, the physical equipment is simulated as a C++ digital plant, the communication boundary is documented as Modbus TCP, and a Streamlit HMI displays state, I/O, alarms and diagnostics.
+The project supports two execution modes:
 
-The current repository includes an offline C++ PLC integration harness and a live Modbus TCP mode for OpenPLC Runtime v4.
+- Standalone C++ controller mode for deterministic simulation and regression testing.
+- Live PLC mode where OpenPLC Runtime communicates with a C++ DigitalPlant over Modbus TCP.
+
+Current status: working prototype with live OpenPLC communication and one validated normal live production cycle. Final live fault validation and experiment freeze are still pending.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    HMI["Streamlit HMI"] -->|"Start / Stop / Manual requests"| PLC["OpenPLC Runtime\nIEC 61131-3 Logic"]
-    PLC -->|"Modbus output coils"| Plant["C++ Digital Plant\nConveyor / Clamp / Process / Inspection"]
-    Plant -->|"Modbus input image"| PLC
-    PLC -->|"Status / fault registers"| HMI
-    Plant -->|"Snapshot / event logs"| HMI
+    HMI["Streamlit HMI"] -->|"Start / Stop / Manual requests"| PLC["OpenPLC Runtime\nIEC 61131-3 Ladder"]
+    PLC -->|"Modbus TCP outputs"| Plant["C++ DigitalPlant\nConveyor / Clamp / Process / Inspection"]
+    Plant -->|"Modbus TCP inputs"| PLC
+    PLC -->|"Status and fault registers"| HMI
+    Plant -->|"Logs and metrics"| HMI
 ```
 
-## Virtual PLC
+Main components:
 
-PLC source is stored in [`plc/automation_cell.st`](plc/automation_cell.st). It is organized into ladder-style networks:
+- OpenPLC Runtime v4 as the virtual PLC.
+- PLCOpen XML Ladder program in `plc/automation_cell.xml`.
+- Modbus TCP communication between PLC and plant.
+- C++17 DigitalPlant model for physical cell behavior.
+- Streamlit HMI for diagnostics, machine state, I/O and logs.
+- CSV tag tables for I/O and Modbus mapping.
 
-- Master control and run latch
-- Safety permissives
-- Conveyor control
-- Clamp control
-- Process and inspection sequence
-- Reject logic
-- Fault detection
-- Alarm latching and reset
-- Manual mode interlocks
-- Stack light logic
+## Automated Cell Sequence
 
-## C++ Digital Plant
+The automatic cell sequence is represented with PLC step bits and status registers:
 
-The plant model lives under `src/plant/` and simulates:
+- WAITING
+- INDEXING
+- CLAMPING
+- PROCESSING
+- INSPECTING
+- ACCEPTING / REJECTING
+- RELEASING
 
-- part position along the cell
-- conveyor movement
-- clamp physical position
-- process completion
-- inspection result generation
-- reject actuation
-- sensor transitions
-- fault injection
+The C++ plant simulates physical movement, sensor feedback, process timing, inspection results and injected physical faults. The PLC owns the sequence decisions, interlocks, timers, alarm latching and output commands.
 
-The plant responds to PLC outputs. It does not own the automatic sequence.
+## PLC I/O
 
-## Modbus TCP
+Major plant inputs include:
 
-The Modbus map is documented in:
+- EntrySensor
+- StationSensor
+- ClampOpen
+- ClampClosed
+- ProcessComplete
+- InspectionComplete
+- InspectionPass
+- ExitSensor
+- GuardClosed
+- EStopOK
+- RejectBinFull
+- PartPresent
+- JamDetected
 
-- [`docs/modbus_map.md`](docs/modbus_map.md)
-- [`plc/modbus_map.csv`](plc/modbus_map.csv)
-- [`plc/io_tags.csv`](plc/io_tags.csv)
+Major PLC outputs include:
 
-Human-readable addresses are 1-based. Internal offsets for most Modbus libraries are 0-based.
+- ConveyorMotor
+- ClampExtend
+- ClampRetract
+- ProcessStart
+- InspectionTrigger
+- RejectActuator
+- GreenStackLight
+- YellowStackLight
+- RedStackLight
 
-Live OpenPLC slave mode maps simulated plant sensors to writable `%MX2.x` memory coils because Modbus discrete inputs are read-only from a client. PLC actuator outputs remain mapped to `%QX`, and HMI commands are mapped to `%MX0.x`.
+Detailed maps:
 
-## Automatic Sequence
+- `docs/modbus_map.md`
+- `plc/io_tags.csv`
+- `plc/modbus_map.csv`
 
-The PLC sequence uses these states:
+## Fault Model
 
-- Waiting
-- Indexing
-- Clamping
-- Processing
-- Inspecting
-- Releasing
-- Rejecting
-- Fault
-- Emergency Stop
-
-The legacy C++ state-machine simulator remains available for comparison, but the OpenPLC architecture path uses `plc_cell_simulator`.
-
-## Manual Mode
-
-Manual commands are requests into the PLC:
-
-- conveyor jog
-- clamp extend
-- clamp retract
-- process
-- reject
-
-The PLC still applies safety permissives and interlocks. The HMI does not directly command plant actuators.
-
-## Fault Detection
-
-Preserved fault codes:
+The project preserves these PLC fault codes:
 
 | Code | Fault |
 |---|---|
@@ -117,18 +109,65 @@ Preserved fault codes:
 | F010 | Reject Bin Full |
 | F011 | Part Jam |
 
-Fault responsibility is documented in [`docs/fault_responsibility.md`](docs/fault_responsibility.md).
+Fault responsibility is documented in `docs/fault_responsibility.md`.
+
+These fault paths are implemented in the architecture, but they are not all fully live-validated yet against the final OpenPLC imported program.
+
+## Live OpenPLC Integration
+
+Validated live integration uses:
+
+- OpenPLC Runtime v4.
+- Local endpoint: `127.0.0.1:5020`.
+- Modbus TCP slave mode.
+- Located IEC variables.
+- C++ Modbus client.
+
+The simulator uses an MX/QX segmented map appropriate for this software-in-the-loop setup. Plant sensor signals are written into located memory coils consumed by the PLC program, while PLC actuator outputs are read from located output coils.
+
+## Validated Live Result
+
+A real local software-in-the-loop OpenPLC run completed one normal production cycle:
+
+| Metric | Result |
+|---|---:|
+| Completed | true |
+| Total parts | 1 |
+| Good parts | 1 |
+| Rejected parts | 0 |
+| Active fault code | 0 |
+| Mean cycle time | approximately 6.12 s |
+| Communication failures | 0 |
+
+Observed local Modbus round-trip timing from that run:
+
+| Metric | Result |
+|---|---:|
+| Average | approximately 0.395 ms |
+| Median | approximately 0.374 ms |
+| P95 | approximately 0.582 ms |
+| Max | approximately 0.875 ms |
+
+These numbers come from a local software-in-the-loop run. They are not hardware PLC latency benchmarks.
 
 ## HMI
 
-The Streamlit HMI reads exported plant/PLC snapshots and event logs:
+The Streamlit HMI reads snapshots, event logs and alarm history generated by the simulator:
 
 ```bash
 pip install -r requirements.txt
 streamlit run hmi/app.py --server.port 8504
 ```
 
-It shows PLC state, fault status, plant position, clamp position, I/O diagnostics, metrics and plant event history.
+The HMI displays:
+
+- PLC sequence state
+- active fault code
+- plant position and clamp position
+- I/O diagnostics
+- alarm history
+- production metrics
+- machine event log
 
 ## Build
 
@@ -140,88 +179,92 @@ ctest --test-dir build --output-on-failure
 
 On Windows, use a C++17 toolchain such as Visual Studio Build Tools, MinGW or LLVM plus CMake.
 
-## Run
-
-Legacy C++ controller:
-
-```bash
-./build/cell_simulator --scenario normal
-```
-
-PLC/digital-plant integration harness:
-
-```bash
-./build/plc_cell_simulator --scenario normal --parts 1 --seed 42
-./build/plc_cell_simulator --scenario reject --parts 1 --seed 42
-./build/plc_cell_simulator --scenario clamp-fault --parts 1 --seed 42
-./build/plc_cell_simulator --scenario process-timeout --parts 1 --seed 42
-./build/plc_cell_simulator --scenario jam --parts 1 --seed 42
-./build/plc_cell_simulator --scenario sensor-conflict --parts 1 --seed 42
-./build/plc_cell_simulator --scenario estop --parts 1 --seed 42
-./build/plc_cell_simulator --scenario reject-bin-full --parts 1 --seed 42
-./build/plc_cell_simulator --scenario normal --parts 100 --seed 42
-```
-
-Live OpenPLC Runtime mode:
-
-```bash
-./build/cell_simulator --mode plc --health-check --plc-host 127.0.0.1 --plc-port 5020
-./build/cell_simulator --mode plc --plc-host 127.0.0.1 --plc-port 5020 --parts 1 --seed 42 --poll-ms 20
-```
-
 ## OpenPLC Setup
 
-See [`docs/openplc_setup.md`](docs/openplc_setup.md).
+See `docs/openplc_setup.md`.
 
-Expected workflow:
+Important project files:
+
+- `plc/automation_cell.xml`
+- `plc/automation_cell.st`
+- `plc/io_tags.csv`
+- `plc/modbus_map.csv`
+
+OpenPLC Editor workflow:
 
 ```text
-Terminal 1: OpenPLC Runtime
-Terminal 2: C++ plant / integration simulator
-Terminal 3: Streamlit HMI
+File -> Import PLCOpen XML -> plc/automation_cell.xml
+Build
+Deploy to OpenPLC Runtime
+Run
 ```
 
-Windows helper scripts:
+## Live Usage
 
-```powershell
-.\scripts\start_stack.ps1
-python .\scripts\check_stack.py
-.\scripts\stop_stack.ps1
+Health check:
+
+```bash
+cell_simulator --mode plc --health-check --plc-host 127.0.0.1 --plc-port 5020
+```
+
+PLC diagnostics:
+
+```bash
+cell_simulator --mode plc --plc-diagnostics --plc-host 127.0.0.1 --plc-port 5020 --poll-ms 20
+```
+
+One live production cycle:
+
+```bash
+cell_simulator --mode plc --plc-host 127.0.0.1 --plc-port 5020 --parts 1 --seed 42 --poll-ms 20
+```
+
+Standalone C++ simulation:
+
+```bash
+cell_simulator --scenario normal --parts 1 --seed 42
+```
+
+Offline PLC integration harness:
+
+```bash
+plc_cell_simulator --scenario normal --parts 1 --seed 42
+plc_cell_simulator --scenario reject --parts 1 --seed 42
+plc_cell_simulator --scenario clamp-fault --parts 1 --seed 42
+plc_cell_simulator --scenario process-timeout --parts 1 --seed 42
+plc_cell_simulator --scenario jam --parts 1 --seed 42
+plc_cell_simulator --scenario sensor-conflict --parts 1 --seed 42
+plc_cell_simulator --scenario estop --parts 1 --seed 42
+plc_cell_simulator --scenario reject-bin-full --parts 1 --seed 42
 ```
 
 ## Testing
 
-The test suite covers:
+The repository includes:
 
-- legacy C++ state-machine behavior
-- virtual PLC normal and reject cycles
-- conveyor/clamp interlock
-- process permissive
-- E-stop safe outputs
-- clamp timeout
-- process timeout
-- sensor conflict
+- C++ unit and integration tests in `tests/test_main.cpp`.
+- PLC XML/static validation in `tests/test_plc_xml_static.py`.
+- XML structural validation through Python `ElementTree`.
 
-Current local validation:
+Current recorded validation includes:
 
-- Clean CMake/Ninja build completed with GNU C++ 16.1.0.
-- CTest passed.
-- Live Modbus health check passed against `127.0.0.1:5020`.
-- Live normal one-part cycle completed against OpenPLC Modbus TCP.
-- Offline PLC integration scenarios passed.
-- 100-part seed-42 offline PLC run completed.
-- Streamlit HMI startup was validated locally.
+- PLC XML parse: passed.
+- PLC XML/static tests: `34 XML/static PLC tests, 0 failures`.
+- Live OpenPLC Modbus health check: passed in local validation.
+- Live OpenPLC normal one-part cycle: passed in local validation.
+
+Environment note: this repository does not vendor CMake, CTest or pytest. Install local build/test tooling before reproducing the full suite.
 
 ## Portfolio Screenshots
 
-Existing screenshots are retained until live OpenPLC screenshots are captured:
+Existing screenshots:
 
 - `assets/screenshots/cell-overview.png`
 - `assets/screenshots/normal-cycle.png`
 - `assets/screenshots/fault-diagnostics.png`
 - `assets/screenshots/manual-mode.png`
 
-Planned OpenPLC screenshots:
+Planned OpenPLC-specific screenshots:
 
 - `assets/screenshots/plc-cell-overview.png`
 - `assets/screenshots/ladder-logic.png`
@@ -229,24 +272,65 @@ Planned OpenPLC screenshots:
 - `assets/screenshots/plc-fault-diagnostics.png`
 - `assets/screenshots/manual-mode.png`
 
+## Current Status
+
+Current status: WORKING PROTOTYPE / LIVE PLC INTEGRATION VALIDATED.
+
+Validated:
+
+- C++17 DigitalPlant implemented.
+- Deterministic standalone simulator available.
+- OpenPLC Runtime connection validated.
+- Modbus TCP exchange validated.
+- PLC located variables integrated.
+- PLC health check validated.
+- Real OpenPLC to Modbus to C++ DigitalPlant loop validated.
+- One complete live normal production cycle executed.
+- HMI available.
+- Fault injection architecture implemented.
+- PLC XML/static validation available.
+
+Pending:
+
+- OpenPLC reimport and generated-ST validation after the latest PLCOpen XML ordering stabilization.
+- Final live reject validation.
+- Final clamp timeout validation.
+- Final E-stop fault-code validation.
+- Fault reset/recovery validation.
+- Multi-cycle deterministic live experiment freeze.
+
+## Known Limitation
+
+Generated execution ordering has been observed as a critical validation topic with this PLCOpen LD structure.
+
+Previous generated Structured Text inspection showed cases where:
+
+- `RunLatch` could consume `MachinePermissive` before `MachinePermissive` was recalculated.
+- `FaultLatched` aggregation could appear later than some consumers.
+- Physical output assignment could appear before `Final*Cmd` calculation.
+
+The current XML includes a stabilization pass to order the Ladder body into explicit scan phases, but final OpenPLC reimport, generated-ST inspection and live fault validation are still pending.
+
+See `docs/openplc_generated_st_ordering_issue.md`.
+
 ## Limitations
 
-- OpenPLC Runtime v4 Modbus TCP connectivity was validated on `127.0.0.1:5020`.
+- OpenPLC virtual runtime only.
 - Software simulation only.
 - No physical PLC hardware.
 - No certified safety logic.
 - No SIL/PL validation.
 - No real industrial I/O.
-- Fault-case live validation still requires confirming OpenPLC Runtime is running the latest imported XML with located variables.
-- Physics are simplified.
+- Modbus TCP simulation on a local machine.
+- Simplified plant physics.
 - Streamlit is not an industrial HMI platform.
+- Not paper-ready.
+- No v1.0.0 release or experiment freeze yet.
 
-## Future Experiment Plan
+## Roadmap
 
-The future paper-ready experiment is prepared in [`docs/experiment_plan.md`](docs/experiment_plan.md). It will evaluate 100 nominal cycles plus controlled PLC-detected fault cases, detection latency, scan count, safe output response, recovery requirement and cycle impact.
-
-No technical paper, DOI, Zenodo record or v1.0.0 release is created in this version.
+See `docs/roadmap.md`.
 
 ## Interview Summary
 
-I built a virtual PLC-controlled manufacturing cell. The control sequence, timers, interlocks, alarms and manual mode are represented as IEC 61131-3 logic prepared for OpenPLC. A C++ program acts as the digital plant and simulates conveyor motion, sensors, clamp dynamics, processing, inspection and physical faults. The PLC and plant communicate over Modbus TCP, and a Streamlit HMI exposes machine state, I/O, alarms and fault injection outputs. I validated Modbus connectivity and a live one-part cycle against OpenPLC Runtime, with live fault-case validation still pending after loading the latest located-variable PLC XML.
+I built a virtual PLC-controlled manufacturing cell. The control sequence, timers, interlocks, alarms and manual mode are represented as IEC 61131-3 Ladder Logic prepared for OpenPLC. A C++ program acts as the digital plant and simulates conveyor motion, sensors, clamp dynamics, processing, inspection and physical faults. The PLC and plant communicate over Modbus TCP, and a Streamlit HMI exposes machine state, I/O, alarms and fault-injection outputs. I validated Modbus connectivity and a live one-part normal cycle against OpenPLC Runtime, with live fault-case validation still pending after final generated-ST ordering verification.

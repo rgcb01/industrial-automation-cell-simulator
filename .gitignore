@@ -3,6 +3,8 @@ build-clean/
 build-paper-ready/
 build-openplc/
 build-live/
+build-cli-fix/
+build-*/
 out/
 .vs/
 .vscode/
@@ -10,6 +12,11 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .streamlit/
+logs/
+ack_fault.py
+reset_plc_fault.py
+program.st
+*.generated.st
 *.exe
 *.obj
 *.pdb
